@@ -1,13 +1,13 @@
 /* HentaiPark v2 source — HentaiZ. Catalog and detail metadata; playback stays in the site's embedded player. */
 Park.register({
-  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.3', minAppVersion: '0.15.0',
+  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.4', minAppVersion: '0.15.0',
   type: 'video', category: 'anime', color: '#8B75D7', language: 'vi',
   description: 'Hoạt hình 2D/3D: danh sách và thông tin phim',
   homepage: 'https://hentaiz2.com',
   domains: ['hentaiz2.com', 'www.hentaiz2.com', 'storage.haiten.org', 'x.haiten.org'],
   network: { mode: 'auto', origin: 'https://hentaiz2.com', vpnHint: true },
   imageHeaders: { Referer: 'https://hentaiz2.com/', Accept: 'image/avif,image/webp,image/jpeg,image/png,*/*' },
-  imageNetwork: { mode: 'browser', origin: 'https://hentaiz2.com', domains: ['storage.haiten.org'] },
+  imageNetwork: { mode: 'browser', origin: 'https://storage.haiten.org', domains: ['storage.haiten.org'] },
   linkPatterns: ['hentaiz2\\.com/watch/([^?#]+)'],
   defaultFeed: 'latest',
   feeds: [
