@@ -1,7 +1,7 @@
 /* HentaiPark v2 source — VLXX. Cards and metadata only; playback remains on the source website. */
 Park.register({
-  key: 'vlxx', name: 'VLXX', version: '0.1.1', minAppVersion: '0.15.0',
-  type: 'video', category: 'adult', color: '#E34B45', language: 'vi',
+  key: 'vlxx', name: 'VLXX', version: '0.1.2', minAppVersion: '0.15.0',
+  type: 'video', category: 'jav', color: '#E34B45', language: 'vi',
   description: 'Danh sách và thông tin video VLXX',
   homepage: 'https://vlxx.rich',
   domains: ['vlxx.rich', 'www.vlxx.rich', 'img.vlxx.rich', 'play.vlstream.net'],
