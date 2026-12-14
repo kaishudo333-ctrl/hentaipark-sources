@@ -1,13 +1,12 @@
 /* HentaiPark v2 source — HentaiZ. Catalog metadata and the site's first-party embedded player. */
 Park.register({
-  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.5', minAppVersion: '0.15.0',
+  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.6', minAppVersion: '0.15.0',
   type: 'video', category: 'anime', color: '#8B75D7', language: 'vi',
   description: 'Hoạt hình 2D/3D: danh sách và thông tin phim',
   homepage: 'https://hentaiz2.com',
-  domains: ['hentaiz2.com', 'www.hentaiz2.com', 'storage.haiten.org', 'x.haiten.org'],
+  domains: ['hentaiz2.com', 'haiten.org'],
   network: { mode: 'auto', origin: 'https://hentaiz2.com', vpnHint: true },
   imageHeaders: { Referer: 'https://hentaiz2.com/', Accept: 'image/avif,image/webp,image/jpeg,image/png,*/*' },
-  imageNetwork: { mode: 'browser', origin: 'https://storage.haiten.org', domains: ['storage.haiten.org'] },
   linkPatterns: ['hentaiz2\\.com/watch/([^?#]+)'],
   defaultFeed: 'latest',
   feeds: [
@@ -80,25 +79,43 @@ Park.register({
     const img = node?.querySelector('img');
     if (!img) return '';
 
-    let source = img.getAttribute('data-src')
-      || img.getAttribute('data-lazy-src')
-      || img.getAttribute('src')
-      || '';
+    const fromSrcset = value => {
+      const candidates = String(value || '').split(',')
+        .map(part => {
+          const bits = part.trim().split(/\s+/);
+          const url = bits[0] || '';
+          const descriptor = bits[1] || '';
+          const width = /^(\d+)w$/.exec(descriptor);
+          const density = /^(\d+(?:\.\d+)?)x$/.exec(descriptor);
+          return { url, score: width ? Number(width[1]) : density ? Number(density[1]) * 1000 : 0 };
+        })
+        .filter(item => item.url && !/^data:/i.test(item.url))
+        .sort((a, b) => b.score - a.score);
+      return candidates[0]?.url || '';
+    };
 
-    if (!source || /^data:/i.test(source)) {
-      const picture = img.parentElement;
-      const pictureSources = [...(picture?.querySelectorAll('source[srcset]') || [])];
-      const preferred = pictureSources.find(item => /image\/webp/i.test(item.getAttribute('type') || ''))
-        || pictureSources.find(item => /image\/avif/i.test(item.getAttribute('type') || ''))
-        || pictureSources[0];
-      const candidates = (preferred?.getAttribute('srcset') || '')
-        .split(',')
-        .map(part => part.trim().split(/\s+/)[0])
-        .filter(Boolean);
-      source = candidates[candidates.length - 1] || '';
+    // HentaiZ uses <picture> with AVIF/WebP srcsets and a JPEG img fallback.
+    // Prefer the largest real image, but tolerate lazy-load variants and placeholders.
+    const picture = img.parentElement;
+    const sources = [...(picture?.querySelectorAll('source[srcset], source[data-srcset]') || [])];
+    const preferred = sources.find(item => /image\/webp/i.test(item.getAttribute('type') || ''))
+      || sources.find(item => /image\/avif/i.test(item.getAttribute('type') || ''))
+      || sources[0];
+    const candidates = [
+      fromSrcset(preferred?.getAttribute('srcset') || preferred?.getAttribute('data-srcset')),
+      fromSrcset(img.getAttribute('data-srcset') || img.getAttribute('srcset')),
+      img.getAttribute('data-src'),
+      img.getAttribute('data-lazy-src'),
+      img.getAttribute('data-original'),
+      img.getAttribute('src')
+    ];
+
+    for (const candidate of candidates) {
+      if (!candidate || /^data:/i.test(candidate)) continue;
+      const url = this.imageUrl(candidate);
+      if (url) return url;
     }
-
-    return source ? this.imageUrl(source) : '';
+    return '';
   },
 
   idFromLink(anchor, baseUrl) {
@@ -126,7 +143,6 @@ Park.register({
         || anchor.getAttribute('title')?.trim()
         || '';
       const cover = this.pickCover(anchor);
-      if (!cover) continue;
 
       const cardText = Park.html.text(anchor);
       const episode = /Tập\s*(\d+)/i.exec(cardText)?.[1] || '';
@@ -328,13 +344,18 @@ Park.register({
     }
 
     const { doc, html } = await this.getPage('/watch/' + encodeURIComponent(selectedId));
-    const url = this.embeddedPlayer(doc, html);
-    if (!url) {
+    const embeddedUrl = this.embeddedPlayer(doc, html);
+    if (!embeddedUrl) {
       throw Park.error('UNSUPPORTED', 'Trang này chưa cung cấp player nhúng khả dụng');
     }
 
+    // The current HentaiZ player explicitly reads autoplay=1|true from its URL.
+    // Keep shutup=1 from the source embed and request playback on first open.
+    const playerUrl = new URL(embeddedUrl);
+    playerUrl.searchParams.set('autoplay', '1');
+
     return {
-      url,
+      url: playerUrl.href,
       navigationDomains: ['x.haiten.org'],
       frameDomains: []
     };
