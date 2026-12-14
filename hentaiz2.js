@@ -1,6 +1,6 @@
 /* HentaiPark v2 source — HentaiZ. Catalog and detail metadata; playback stays in the site's embedded player. */
 Park.register({
-  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.1', minAppVersion: '0.15.0',
+  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.2', minAppVersion: '0.15.0',
   type: 'video', category: 'anime', color: '#8B75D7', language: 'vi',
   description: 'Hoạt hình 2D/3D: danh sách và thông tin phim',
   homepage: 'https://hentaiz2.com',
@@ -56,15 +56,17 @@ Park.register({
       try { id = decodeURIComponent(id); } catch (_) {}
       if (!id || seen.has(id)) continue;
       const img = a.querySelector('img');
-      const title = Park.html.text(a.querySelector('h2,h3,h4,[class*="title"]'))
-        || img?.getAttribute('alt') || a.getAttribute('aria-label')?.replace(/^Xem\s+/i,'')
-        || Park.html.text(a);
+      const title = img?.getAttribute('alt')?.trim()
+        || Park.html.text(a.querySelector('h2,h3,h4,[class*="title"]'))
+        || a.getAttribute('aria-label')?.replace(/^Xem\s+/i,'')
+        || a.getAttribute('title')?.trim()
+        || '';
       let cover = this.pickCover(a);
       if (!cover) continue;
       seen.add(id);
       const text = Park.html.text(a);
       const ep = /Tập\s*(\d+)/i.exec(text)?.[1] || '';
-      out.push({ id, title, cover, coverAspect: 16/9, subtitle: ep ? 'Tập ' + ep : '' });
+      out.push({ id, title: title || id.replace(/-\d+$/, '').replace(/-/g, ' '), cover, coverAspect: 16/9, subtitle: ep ? 'Tập ' + ep : '' });
     }
     return out;
   },

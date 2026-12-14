@@ -42,7 +42,16 @@ Park.register({
       const parts = u.pathname.replace(/^\/video\//, '').replace(/\/+$/,'');
       if (seen.has(parts)) continue;
       const img = card.querySelector('img.video-image, img');
-      const title = Park.html.text(a) || img?.getAttribute('alt') || a.getAttribute('title') || '';
+      const titleLink = card.querySelector('.video-name a[href], a.video-title[href], .title a[href]')
+        || [...card.querySelectorAll('a[href*="/video/"]')].find(x => {
+          const t = Park.html.text(x);
+          return t && !/^(vietsub|uncen|uncensored|jav|sub|hd)$/i.test(t);
+        });
+      const title = a.getAttribute('title')?.trim()
+        || img?.getAttribute('alt')?.trim()
+        || (titleLink && Park.html.text(titleLink))
+        || a.getAttribute('aria-label')?.trim()
+        || '';
       const idNum = parts.split('/').pop();
       let cover = img?.getAttribute('data-src') || img?.getAttribute('data-original') || img?.getAttribute('src') || '';
       if (!cover || cover.startsWith('data:')) cover = this.BASE + '/img/' + idNum + '.jpg';
