@@ -5,22 +5,22 @@
     {
       "key": "vlxx",
       "name": "VLXX",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "minAppVersion": "0.15.0",
       "type": "video",
       "category": "adult",
       "file": "vlxx.js",
-      "description": "Video listing, search and details from VLXX"
+      "description": "VLXX catalog and details"
     },
     {
       "key": "hentaiz2",
       "name": "HentaiZ",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "minAppVersion": "0.15.0",
       "type": "video",
       "category": "anime",
       "file": "hentaiz2.js",
-      "description": "Hoạt hình 2D/3D: duyệt, tìm kiếm và xem thông tin tập phim"
+      "description": "HentaiZ 2D/3D catalog and details"
     }
   ]
 }

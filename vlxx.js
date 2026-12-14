@@ -1,9 +1,10 @@
-/* HentaiPark source: VLXX. Metadata/list/search/detail only; the site currently serves an embedded third-party player. */
+/* HentaiPark v2 source — VLXX. Cards and metadata only; playback remains on the source website. */
 Park.register({
-  key: 'vlxx', name: 'VLXX', version: '0.1.0', minAppVersion: '0.15.0',
+  key: 'vlxx', name: 'VLXX', version: '0.1.1', minAppVersion: '0.15.0',
   type: 'video', category: 'adult', color: '#E34B45', language: 'vi',
-  description: 'Video listing, search and details from VLXX',
-  homepage: 'https://vlxx.rich', domains: ['vlxx.rich', 'www.vlxx.rich'],
+  description: 'Danh sách và thông tin video VLXX',
+  homepage: 'https://vlxx.rich',
+  domains: ['vlxx.rich', 'www.vlxx.rich', 'img.vlxx.rich', 'play.vlstream.net'],
   network: { mode: 'auto', origin: 'https://vlxx.rich', vpnHint: true },
   imageHeaders: { Referer: 'https://vlxx.rich/' },
   linkPatterns: ['vlxx\\.rich/video/([^?#]+/\\d+)/?'],
@@ -17,14 +18,14 @@ Park.register({
   searchHint: 'Tìm tên phim, diễn viên hoặc mã phim',
   BASE: 'https://vlxx.rich',
   validId(id) {
-    const v = String(id || '');
-    if (v.length > 500 || !/^[a-z0-9-]+\/\d+\/?$/i.test(v) || v.includes('..')) throw Park.error('NOT_FOUND', 'Mã video không hợp lệ');
-    return v.replace(/^\/+|\/+$/g, '');
+    const v = String(id || '').replace(/^\/+|\/+$/g, '');
+    if (v.length > 500 || !/^[a-z0-9-]+\/\d+$/i.test(v) || v.includes('..'))
+      throw Park.error('NOT_FOUND', 'Mã video không hợp lệ');
+    return v;
   },
-  siteUrl(value) { return !!Park.url.site(this, value); },
   async getPage(pathOrUrl) {
     const url = new URL(pathOrUrl, this.BASE).href;
-    const r = await this.http.get(url, { timeout: 25000, headers: { 'Referer': this.BASE + '/' } });
+    const r = await this.http.get(url, { timeout: 25000, headers: { Referer: this.BASE + '/' } });
     if (r.status === 404) throw Park.error('NOT_FOUND', 'Không tìm thấy nội dung');
     if (!r.ok) throw Park.error('HTTP', 'VLXX trả về HTTP ' + r.status, { status: r.status });
     const finalUrl = Park.url.response(this, r, url);
@@ -35,61 +36,77 @@ Park.register({
     const out = [], seen = new Set();
     for (const card of doc.querySelectorAll('#video-list .video-item, .video-item')) {
       const a = card.querySelector('.video-name a[href], a[href*="/video/"]');
-      const img = card.querySelector('img');
-      if (!a || !img) continue;
-      const href = a.getAttribute('href') || '';
-      let u; try { u = new URL(href, this.BASE); } catch (_) { continue; }
+      if (!a) continue;
+      let u; try { u = new URL(a.getAttribute('href') || '', this.BASE); } catch (_) { continue; }
       if (!this.siteUrl(u.href) || !/^\/video\/.+\/\d+\/?$/.test(u.pathname)) continue;
-      const id = u.pathname.replace(/^\/video\//, '').replace(/^\/+|\/+$/g, '');
-      if (seen.has(id)) continue;
-      const title = Park.html.text(a) || img.getAttribute('alt') || '';
-      const cover = img.getAttribute('data-src') || img.getAttribute('src') || '';
-      if (!title || !/^https:\/\//i.test(cover)) continue;
-      seen.add(id);
-      out.push({ id, title, cover, coverAspect: 4/3, duration: Park.html.text(card.querySelector('.duration')) || '' });
+      const parts = u.pathname.replace(/^\/video\//, '').replace(/\/+$/,'');
+      if (seen.has(parts)) continue;
+      const img = card.querySelector('img.video-image, img');
+      const title = Park.html.text(a) || img?.getAttribute('alt') || a.getAttribute('title') || '';
+      const idNum = parts.split('/').pop();
+      let cover = img?.getAttribute('data-src') || img?.getAttribute('data-original') || img?.getAttribute('src') || '';
+      if (!cover || cover.startsWith('data:')) cover = this.BASE + '/img/' + idNum + '.jpg';
+      try { cover = new URL(cover, this.BASE).href; } catch (_) { continue; }
+      if (!title) continue;
+      seen.add(parts);
+      out.push({ id: parts, title, cover, coverAspect: 4/3,
+        duration: Park.html.text(card.querySelector('.duration')) || '' });
     }
     return out;
   },
+  siteUrl(value) { return !!Park.url.site(this, value); },
   async listing(path, req) {
     const page = Math.max(1, Math.floor(Number(req.page) || 1));
-    const target = req.cursor || (page > 1 ? path.replace(/\/$/, '') + '/' + page + '/' : path);
+    const target = req.cursor || (page > 1 ? path.replace(/\/$/, '') + '/page/' + page + '/' : path);
     const {doc, url} = await this.getPage(target);
     let next = '';
     for (const a of doc.querySelectorAll('.pagination a[href], .page-nav a[href], a[title*="Next"]')) {
       const label = Park.html.text(a), href = a.getAttribute('href') || '';
-      if (label.includes('→') || /next|tiếp/i.test(a.getAttribute('title') || '')) { next = new URL(href, url).href; break; }
+      if (label.includes('→') || /next|tiếp/i.test(a.getAttribute('title') || '')) {
+        next = new URL(href, url).href; break;
+      }
     }
     return { items: this.cards(doc), page, hasNext: !!next, cursor: next || undefined };
   },
   async feed(key, req) {
-    const paths = { latest: '/new/', popular: '/phim-sex-hay/', vietsub: '/vietsub/', jav: '/jav/' };
+    const paths = { latest: '/', popular: '/phim-sex-hay/', vietsub: '/vietsub/', jav: '/jav/' };
     if (!paths[key]) throw Park.error('CONFIG', 'Danh mục không hợp lệ');
     return this.listing(paths[key], req);
   },
   async search(req) {
     const q = String(req.keyword || '').trim();
     if (!q) return { items: [], page: 1, hasNext: false };
-    const slug = q.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/đ/g, 'd').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-    if (!slug) return { items: [], page: 1, hasNext: false };
-    return this.listing('/search/' + encodeURIComponent(slug) + '/', req);
+    const u = new URL('/', this.BASE); u.searchParams.set('s', q);
+    return this.listing(u.href, req);
   },
   async detail(id) {
     id = this.validId(id);
     const url = this.BASE + '/video/' + id + '/';
     const {doc, html, url: finalUrl} = await this.getPage(url);
-    const title = doc.querySelector('h1.page-title')?.textContent?.trim() || doc.querySelector('meta[property="og:title"]')?.getAttribute('content') || '';
-    const cover = doc.querySelector('meta[property="og:image"]')?.getAttribute('content') || doc.querySelector('#video img')?.getAttribute('src') || '';
+    const title = doc.querySelector('#container h1.page-title')?.textContent?.trim()
+      || doc.querySelector('meta[property="og:title"]')?.getAttribute('content') || '';
+    const idNum = id.split('/').pop();
+    let cover = doc.querySelector('meta[property="og:image"]')?.getAttribute('content')
+      || doc.querySelector('#video img')?.getAttribute('src') || '';
+    if (!cover) cover = this.BASE + '/img/' + idNum + '.jpg';
+    try { cover = new URL(cover, this.BASE).href; } catch (_) {}
     if (!title) throw Park.error('PARSE', 'Không đọc được tiêu đề video');
     const tags = [], seen = new Set();
     for (const a of doc.querySelectorAll('#primary-nav a[href], .video-info a[href], .tag a[href]')) {
       const label = Park.html.text(a), href = a.getAttribute('href') || '';
-      if (!label || !href || seen.has(href) || !new URL(href, this.BASE).hostname.endsWith('vlxx.rich')) continue;
-      if (/^\/(?:jav|vietsub|khong-che|phim-sex-hay)\//.test(new URL(href, this.BASE).pathname)) { seen.add(href); tags.push({ name: label, keyword: label }); }
+      if (!label || !href || seen.has(href)) continue;
+      let p; try { p = new URL(href, this.BASE); } catch (_) { continue; }
+      if (p.hostname.endsWith('vlxx.rich') && /^\/(jav|vietsub|khong-che|phim-sex-hay)\//.test(p.pathname)) {
+        seen.add(href); tags.push({ name: label, keyword: label });
+      }
     }
-    const embed = /(?:src|data-src)=["'](https?:\/\/[^"']+\/embed\/[^"']+)["']/i.exec(html)?.[1] || '';
-    return { id, title, cover, coverAspect: 4/3, url: finalUrl, description: doc.querySelector('meta[name="description"]')?.getAttribute('content') || '', tags: tags.length ? [{ namespace: 'category', label: 'Danh mục', tags }] : [], externalPlayer: embed || undefined };
+    const embed = /(?:src|data-src)=["'](https?:\/\/play\.vlstream\.net\/embed\/[^"']+)["']/i.exec(html)?.[1] || '';
+    return { id, title, cover, coverAspect: 4/3, url: finalUrl,
+      description: doc.querySelector('meta[name="description"]')?.getAttribute('content') || '',
+      tags: tags.length ? [{ namespace: 'category', label: 'Danh mục', tags }] : [],
+      externalPlayer: embed || undefined };
   },
   async videos() {
-    throw Park.error('UNSUPPORTED', 'VLXX hiện dùng player nhúng bên thứ ba; nguồn này chưa lấy được MP4/HLS trực tiếp. Mở trang gốc để phát.');
+    throw Park.error('UNSUPPORTED', 'Nguồn phát là player nhúng của VLXX; mở trang gốc để xem.');
   }
 });
