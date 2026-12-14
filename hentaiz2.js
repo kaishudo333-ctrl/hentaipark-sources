@@ -1,6 +1,6 @@
-/* HentaiPark v2 source — HentaiZ. Catalog metadata and the site's first-party embedded player. */
+/* HentaiPark v2 source — HentaiZ. Catalog metadata and first-party embedded player. */
 Park.register({
-  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.6', minAppVersion: '0.15.0',
+  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.7', minAppVersion: '0.15.0',
   type: 'video', category: 'anime', color: '#8B75D7', language: 'vi',
   description: 'Hoạt hình 2D/3D: danh sách và thông tin phim',
   homepage: 'https://hentaiz2.com',
@@ -94,8 +94,7 @@ Park.register({
       return candidates[0]?.url || '';
     };
 
-    // HentaiZ uses <picture> with AVIF/WebP srcsets and a JPEG img fallback.
-    // Prefer the largest real image, but tolerate lazy-load variants and placeholders.
+    // HentaiZ renders cover images in <picture> with AVIF/WebP srcsets.
     const picture = img.parentElement;
     const sources = [...(picture?.querySelectorAll('source[srcset], source[data-srcset]') || [])];
     const preferred = sources.find(item => /image\/webp/i.test(item.getAttribute('type') || ''))
@@ -122,17 +121,33 @@ Park.register({
     const href = anchor?.getAttribute('href') || '';
     let parsed;
     try { parsed = new URL(href, baseUrl || this.BASE); } catch (_) { return ''; }
-    if (!this.siteUrl(parsed.href)) return '';
+
+    // Validate the canonical site host directly. The listing parser must not
+    // discard valid absolute /watch/ links because of a runtime URL helper.
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol !== 'https:' || parsed.port || parsed.username || parsed.password
+        || !(host === 'hentaiz2.com' || host.endsWith('.hentaiz2.com'))) return '';
+
     const match = /^\/watch\/([^/]+)\/?$/.exec(parsed.pathname);
     if (!match) return '';
     try { return decodeURIComponent(match[1]); } catch (_) { return match[1]; }
+  },
+
+  watchAnchors(doc) {
+    // Iterate all anchors and validate their URLs in JS. This is more tolerant
+    // of DOM selector implementations than relying on a substring selector.
+    const anchors = [];
+    for (const anchor of doc.querySelectorAll('a[href]')) {
+      if (this.idFromLink(anchor, this.BASE)) anchors.push(anchor);
+    }
+    return anchors;
   },
 
   cards(doc) {
     const items = [];
     const seen = new Set();
 
-    for (const anchor of doc.querySelectorAll('a[href*="/watch/"]')) {
+    for (const anchor of this.watchAnchors(doc)) {
       const id = this.idFromLink(anchor, this.BASE);
       if (!id || seen.has(id)) continue;
 
@@ -143,9 +158,9 @@ Park.register({
         || anchor.getAttribute('title')?.trim()
         || '';
       const cover = this.pickCover(anchor);
-
       const cardText = Park.html.text(anchor);
       const episode = /Tập\s*(\d+)/i.exec(cardText)?.[1] || '';
+
       seen.add(id);
       items.push({
         id,
@@ -155,11 +170,10 @@ Park.register({
         subtitle: episode ? 'Tập ' + episode : ''
       });
     }
-
     return items;
   },
 
-  async listing(path, request) {
+  async listing(path, request, allowEmpty) {
     const page = Math.max(1, Math.floor(Number(request.page) || 1));
     let target = request.cursor || path;
     if (!request.cursor && page > 1) {
@@ -169,15 +183,19 @@ Park.register({
     }
 
     const { doc, url } = await this.getPage(target);
-    let next = '';
+    const items = this.cards(doc);
+    if (!items.length && !allowEmpty) {
+      throw Park.error('PARSE', 'HentaiZ đã tải trang nhưng không tìm thấy thẻ phim trong danh sách. Có thể cấu trúc HTML của trang đã thay đổi.');
+    }
 
+    let next = '';
     for (const anchor of doc.querySelectorAll('a[href]')) {
       const href = anchor.getAttribute('href') || '';
       const label = Park.html.text(anchor);
       let candidate;
       try { candidate = new URL(href, url); } catch (_) { continue; }
       if ((/next|tiếp|sau|›|»/i.test(label) || anchor.getAttribute('aria-label') === 'Next')
-          && candidate.origin === new URL(this.BASE).origin) {
+          && candidate.protocol === 'https:' && candidate.hostname === 'hentaiz2.com') {
         next = candidate.href;
         break;
       }
@@ -188,7 +206,9 @@ Park.register({
       const currentPage = Number(currentUrl.searchParams.get('page') || page);
       const hasNextPage = [...doc.querySelectorAll('a[href]')].some(anchor => {
         try {
-          return new URL(anchor.getAttribute('href'), url).searchParams.get('page') === String(currentPage + 1);
+          const candidate = new URL(anchor.getAttribute('href'), url);
+          return candidate.hostname === 'hentaiz2.com'
+            && candidate.searchParams.get('page') === String(currentPage + 1);
         } catch (_) {
           return false;
         }
@@ -200,7 +220,7 @@ Park.register({
     }
 
     return {
-      items: this.cards(doc),
+      items,
       page,
       hasNext: !!next,
       cursor: next || undefined
@@ -215,7 +235,7 @@ Park.register({
       '3d': '/browse/3d'
     };
     if (!paths[key]) throw Park.error('CONFIG', 'Danh mục HentaiZ không hợp lệ');
-    return this.listing(paths[key], request || {});
+    return this.listing(paths[key], request || {}, false);
   },
 
   async search(request) {
@@ -224,7 +244,7 @@ Park.register({
 
     const url = new URL('/browse', this.BASE);
     url.searchParams.set('q', keyword);
-    return this.listing(url.href, request || {});
+    return this.listing(url.href, request || {}, true);
   },
 
   episodeBase(id) {
@@ -239,8 +259,7 @@ Park.register({
 
     const base = this.episodeBase(currentId);
     const found = new Map();
-
-    for (const anchor of container.querySelectorAll('a[href*="/watch/"]')) {
+    for (const anchor of container.querySelectorAll('a[href]')) {
       const id = this.idFromLink(anchor, pageUrl);
       if (!id || this.episodeBase(id) !== base) continue;
 
@@ -274,8 +293,8 @@ Park.register({
       const match = /(?:src|data-src)=["'](https:\/\/x\.haiten\.org\/watch\?[^"']+)["']/i.exec(html || '');
       source = match?.[1] || '';
     }
-
     if (!source) return '';
+
     try {
       const url = new URL(source.replace(/&amp;/g, '&'), this.BASE);
       if (url.protocol !== 'https:' || url.hostname !== 'x.haiten.org' || url.port
@@ -296,7 +315,7 @@ Park.register({
       throw Park.error('PARSE', 'Trang HentaiZ đã tải nhưng không tìm thấy tiêu đề phim');
     }
 
-    const episodeAnchor = [...doc.querySelectorAll('a[href*="/watch/"]')]
+    const episodeAnchor = this.watchAnchors(doc)
       .find(anchor => this.idFromLink(anchor, url) === id);
     let cover = this.pickCover(episodeAnchor);
     if (!cover) {
@@ -313,10 +332,11 @@ Park.register({
 
     const tags = [];
     const seenTags = new Set();
-    for (const anchor of doc.querySelectorAll('a[href*="/genres/"]')) {
-      const name = Park.html.text(anchor).trim();
+    for (const anchor of doc.querySelectorAll('a[href]')) {
       const href = anchor.getAttribute('href') || '';
-      if (!name || !href || seenTags.has(href)) continue;
+      if (!href.includes('/genres/')) continue;
+      const name = Park.html.text(anchor).trim();
+      if (!name || seenTags.has(href)) continue;
       seenTags.add(href);
       tags.push({ name, keyword: name });
     }
@@ -349,11 +369,8 @@ Park.register({
       throw Park.error('UNSUPPORTED', 'Trang này chưa cung cấp player nhúng khả dụng');
     }
 
-    // The current HentaiZ player explicitly reads autoplay=1|true from its URL.
-    // Keep shutup=1 from the source embed and request playback on first open.
     const playerUrl = new URL(embeddedUrl);
     playerUrl.searchParams.set('autoplay', '1');
-
     return {
       url: playerUrl.href,
       navigationDomains: ['x.haiten.org'],
