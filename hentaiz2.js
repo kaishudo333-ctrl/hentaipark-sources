@@ -1,12 +1,13 @@
 /* HentaiPark v2 source — HentaiZ. Catalog and detail metadata; playback stays in the site's embedded player. */
 Park.register({
-  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.2', minAppVersion: '0.15.0',
+  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.3', minAppVersion: '0.15.0',
   type: 'video', category: 'anime', color: '#8B75D7', language: 'vi',
   description: 'Hoạt hình 2D/3D: danh sách và thông tin phim',
   homepage: 'https://hentaiz2.com',
   domains: ['hentaiz2.com', 'www.hentaiz2.com', 'storage.haiten.org', 'x.haiten.org'],
   network: { mode: 'auto', origin: 'https://hentaiz2.com', vpnHint: true },
-  imageHeaders: { Referer: 'https://hentaiz2.com/' },
+  imageHeaders: { Referer: 'https://hentaiz2.com/', Accept: 'image/avif,image/webp,image/jpeg,image/png,*/*' },
+  imageNetwork: { mode: 'browser', origin: 'https://hentaiz2.com', domains: ['storage.haiten.org'] },
   linkPatterns: ['hentaiz2\\.com/watch/([^?#]+)'],
   defaultFeed: 'latest',
   feeds: [
@@ -38,13 +39,17 @@ Park.register({
   pickCover(node) {
     const img = node?.querySelector('img');
     if (!img) return '';
-    let src = img.getAttribute('src') || img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || '';
+    let src = img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || img.getAttribute('src') || '';
     if (!src || src.startsWith('data:')) {
       const picture = img.parentElement;
-      const source = picture?.querySelector('source[srcset]');
+      const sources = [...(picture?.querySelectorAll('source[srcset]') || [])];
+      // Prefer WebP, then AVIF; the browser image pipeline can retry through imageNetwork.
+      const source = sources.find(x => /image\/webp/i.test(x.getAttribute('type') || ''))
+        || sources.find(x => /image\/avif/i.test(x.getAttribute('type') || ''))
+        || sources[0];
       src = source?.getAttribute('srcset')?.split(',')[0]?.trim()?.split(/\s+/)[0] || '';
     }
-    return src ? new URL(src, this.BASE).href : '';
+    try { return src ? new URL(src, this.BASE).href : ''; } catch (_) { return ''; }
   },
   cards(doc) {
     const out = [], seen = new Set();
