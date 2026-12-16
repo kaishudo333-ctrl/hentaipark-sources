@@ -1,11 +1,17 @@
 /* HentaiPark v2 — direct HTML video with web fallback. */
 Park.register({
-  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.12', minAppVersion: '0.15.0',
+  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.13', minAppVersion: '0.15.0',
   type: 'video', category: 'anime', color: '#8B75D7', language: 'vi',
   description: 'Hoạt hình 2D/3D: danh sách và thông tin phim',
   homepage: 'https://hentaiz2.com',
   domains: ['hentaiz2.com', 'haiten.org', 'media-v2.animez.top'],
-  network: { mode: 'auto', origin: 'https://hentaiz2.com', vpnHint: true },
+  network: { mode: 'auto', origin: 'https://hentaiz2.com' },
+  settings: [{ key: 'playback', type: 'select', label: 'Cách phát video', default: '480', options: [
+    { value: '480', label: '480p (tải nhanh)' },
+    { value: '720', label: '720p' },
+    { value: 'all', label: 'Tất cả độ phân giải' },
+    { value: 'web', label: 'Trình phát web (có thể có quảng cáo)' }
+  ] }],
   media: { mode: 'native', scope: 'session', origin: 'https://hentaiz2.com' },
   imageHeaders: { Referer: 'https://hentaiz2.com/', Accept: 'image/avif,image/webp,image/jpeg,image/png,*/*' },
   linkPatterns: ['hentaiz2\\.com/watch/([^?#]+)'],
@@ -484,20 +490,22 @@ Park.register({
     };
   },
 
-  async episodePage(id, episodeId) {
+  episodeUrl(id, episodeId) {
     id = this.validId(id);
     const selectedId = episodeId && episodeId !== '_' ? this.validId(episodeId) : id;
     if (this.episodeBase(selectedId) !== this.episodeBase(id)) {
       throw Park.error('NOT_FOUND', 'Tập phim không thuộc nội dung này');
     }
 
-    return this.getPage('/watch/' + encodeURIComponent(selectedId));
+    return this.BASE + '/watch/' + encodeURIComponent(selectedId);
   },
 
   async videos(id, episodeId) {
-    const { doc, html, url } = await this.episodePage(id, episodeId);
+    const url = this.episodeUrl(id, episodeId);
+    const mode = this.config?.playback || '480';
+    if (mode === 'web') throw Park.error('UNSUPPORTED', 'Đã chọn trình phát web');
     const tracks = [], seen = new Set();
-    if (html.includes('livexPlayback')) {
+    {
       const route = await this.routeData(url, 'livexPlayback');
       if (route) {
         const { read, root } = route;
@@ -525,7 +533,13 @@ Park.register({
         }
       }
     }
-    if (tracks.length) return tracks;
+    if (tracks.length) {
+      if (mode === 'all') return tracks;
+      const limit = Number(mode) || 480;
+      tracks.sort((a, b) => a.quality - b.quality);
+      return [tracks.filter(t => t.quality <= limit).pop() || tracks[0]];
+    }
+    const { doc } = await this.getPage(url);
     for (const node of doc.querySelectorAll('video[src], video source[src]')) {
       if (this.adNode(node)) continue;
       const target = Park.url.site(this, node.getAttribute('src'), url);
@@ -545,7 +559,11 @@ Park.register({
   },
 
   async webVideo(id, episodeId) {
-    const { doc } = await this.episodePage(id, episodeId);
+    const url = this.episodeUrl(id, episodeId);
+    if (this.config?.playback === 'web') {
+      return { url, navigationDomains: ['hentaiz2.com'], frameDomains: ['x.haiten.org'] };
+    }
+    const { doc } = await this.getPage(url);
     const embeddedUrl = this.embeddedPlayer(doc);
     if (!embeddedUrl) {
       throw Park.error('UNSUPPORTED', 'Không có luồng phát trực tiếp hoặc player nhúng. Đã chặn tự mở trang có quảng cáo.');

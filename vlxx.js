@@ -1,13 +1,13 @@
-/* HentaiPark v2 — native HTML and VLStream playback. */
+/* HentaiPark v2 — direct HTML media and isolated VLStream player. */
 Park.register({
-  key: 'vlxx', name: 'VLXX', version: '0.1.5', minAppVersion: '0.15.0',
+  key: 'vlxx', name: 'VLXX', version: '0.1.6', minAppVersion: '0.15.0',
   type: 'video', category: 'adult', color: '#E34B45', language: 'vi',
   description: 'Danh sách và thông tin video VLXX',
   homepage: 'https://vlxx.rich',
   domains: ['vlxx.rich', 'www.vlxx.rich', 'img.vlxx.rich', 'play.vlstream.net'],
   network: { mode: 'auto', origin: 'https://vlxx.rich', vpnHint: true },
   media: { mode: 'native', scope: 'session', origin: 'https://vlxx.rich',
-    domains: ['vlxx.rich', 'play.vlstream.net', 'gooqlevideo.com', 'p16-oec-sg.ibyteimg.com'] },
+    domains: ['vlxx.rich', 'play.vlstream.net'] },
   imageHeaders: { Referer: 'https://vlxx.rich/' },
   linkPatterns: ['vlxx\\.rich/video/([^?#]+/\\d+)/?'],
   defaultFeed: 'latest',
@@ -178,25 +178,8 @@ Park.register({
         format: hls ? 'hls' : 'mp4', headers: { Referer: url }
       });
     }
-    if (tracks.length) return tracks;
-    const player = await this.resolvePlayer(doc, url, id);
-    if (player) {
-      // Read the player's JSON only. Never execute page scripts or load ad tags.
-      const { html } = await this.getPage(player);
-      const match = /window\.__SRC\s*=\s*(\[[^;]*?\])\s*;/.exec(html);
-      let sources;
-      try { sources = match && JSON.parse(match[1]); } catch (_) { sources = null; }
-      for (const source of Array.isArray(sources) ? sources : []) {
-        if (source?.type !== 'hls' || typeof source.file !== 'string') continue;
-        let media;
-        try { media = new URL(source.file); } catch (_) { continue; }
-        if (media.protocol !== 'https:' || media.username || media.password || media.port ||
-            !media.hostname.endsWith('.gooqlevideo.com') || !/^\/manifest-s\d+\//.test(media.pathname) ||
-            this.adMarker(media.pathname) || seen.has(media.href)) continue;
-        seen.add(media.href);
-        tracks.push({ url: media.href, label: source.label || 'HLS', quality: 0, format: 'hls' });
-      }
-    }
+    // VLStream segments use a wrapper the native HLS reader cannot decode.
+    // Signal webVideo before the native player opens the incompatible playlist.
     if (!tracks.length) throw Park.error('UNSUPPORTED', 'Không có video trực tiếp');
     return tracks;
   },
