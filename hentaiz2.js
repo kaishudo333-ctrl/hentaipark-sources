@@ -1,6 +1,6 @@
 /* HentaiPark v2 source — HentaiZ. Catalog metadata and first-party embedded player. */
 Park.register({
-  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.7', minAppVersion: '0.15.0',
+  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.8', minAppVersion: '0.15.0',
   type: 'video', category: 'anime', color: '#8B75D7', language: 'vi',
   description: 'Hoạt hình 2D/3D: danh sách và thông tin phim',
   homepage: 'https://hentaiz2.com',
@@ -143,32 +143,74 @@ Park.register({
     return anchors;
   },
 
-  cards(doc) {
+  decodeHtml(value) {
+    return String(value || '')
+      .replace(/&nbsp;|&#160;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'")
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+      .replace(/&#x([\da-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16)));
+  },
+
+  htmlText(value) {
+    return this.decodeHtml(String(value || '')
+      .replace(/<script\b[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/\s+/g, ' ')).trim();
+  },
+
+  attr(tag, name) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = new RegExp("(?:^|\\s)" + escaped + "\\s*=\\s*([\"'])([\\s\\S]*?)\\1", "i").exec(tag || '');
+    return match ? this.decodeHtml(match[2]) : '';
+  },
+
+  cardsFromHtml(html) {
     const items = [];
     const seen = new Set();
-
-    for (const anchor of this.watchAnchors(doc)) {
-      const id = this.idFromLink(anchor, this.BASE);
+    // Parse the server-rendered anchor markup directly. This avoids relying on
+    // selector support in the app's lightweight HTML parser.
+    const anchors = String(html || '').match(/<a\b[^>]*>[\s\S]*?<\/a\s*>/gi) || [];
+    for (const anchor of anchors) {
+      const href = this.attr(anchor.match(/^<a\b[^>]*>/i)?.[0] || anchor, 'href');
+      const id = this.idFromLink({ getAttribute: name => name === 'href' ? href : '' }, this.BASE);
       if (!id || seen.has(id)) continue;
 
-      const image = anchor.querySelector('img');
-      const title = image?.getAttribute('alt')?.trim()
-        || Park.html.text(anchor.querySelector('h2,h3,h4,[class*="title"]'))
-        || anchor.getAttribute('aria-label')?.replace(/^Xem\s+/i, '')
-        || anchor.getAttribute('title')?.trim()
-        || '';
-      const cover = this.pickCover(anchor);
-      const cardText = Park.html.text(anchor);
-      const episode = /Tập\s*(\d+)/i.exec(cardText)?.[1] || '';
+      const imgTag = anchor.match(/<img\b[^>]*>/i)?.[0] || '';
+      const alt = this.attr(imgTag, 'alt');
+      const heading = anchor.match(/<h[1-6]\b[^>]*>([\s\S]*?)<\/h[1-6]\s*>/i)?.[1] || '';
+      const aria = this.attr(anchor.match(/^<a\b[^>]*>/i)?.[0] || anchor, 'aria-label').replace(/^Xem\s+/i, '');
+      const title = alt.trim() || this.htmlText(heading) || aria.trim() || id.replace(/-\d+$/, '').replace(/-/g, ' ');
 
-      seen.add(id);
-      items.push({
-        id,
-        title: title || id.replace(/-\d+$/, '').replace(/-/g, ' '),
-        cover,
-        coverAspect: 16 / 9,
-        subtitle: episode ? 'Tập ' + episode : ''
+      let cover = '';
+      const sourceTags = anchor.match(/<source\b[^>]*>/gi) || [];
+      const orderedSources = sourceTags.sort((a, b) => {
+        const at = this.attr(a, 'type');
+        const bt = this.attr(b, 'type');
+        return (/image\/webp/i.test(bt) ? 2 : /image\/avif/i.test(bt) ? 1 : 0)
+          - (/image\/webp/i.test(at) ? 2 : /image\/avif/i.test(at) ? 1 : 0);
       });
+      const imageTags = [...orderedSources, imgTag];
+      for (const tag of imageTags) {
+        const srcset = this.attr(tag, 'srcset') || this.attr(tag, 'data-srcset');
+        const candidates = srcset ? srcset.split(',').map(part => { const bits = part.trim().split(/\s+/); const width = /^(\d+)w$/.exec(bits[1] || ''); return { url: bits[0], score: width ? Number(width[1]) : 0 }; }).sort((a, b) => b.score - a.score).map(item => item.url) : [];
+        candidates.push(this.attr(tag, 'data-src'), this.attr(tag, 'data-lazy-src'), this.attr(tag, 'src'));
+        for (const candidate of candidates) {
+          if (!candidate || /^data:/i.test(candidate)) continue;
+          cover = this.imageUrl(candidate);
+          if (cover) break;
+        }
+        if (cover) break;
+      }
+
+      const text = this.htmlText(anchor);
+      const episode = /Tập\s*(\d+)/i.exec(text)?.[1] || '';
+      seen.add(id);
+      items.push({ id, title, cover, coverAspect: 16 / 9, subtitle: episode ? 'Tập ' + episode : '' });
     }
     return items;
   },
@@ -182,8 +224,8 @@ Park.register({
       target = url.href;
     }
 
-    const { doc, url } = await this.getPage(target);
-    const items = this.cards(doc);
+    const { doc, html, url } = await this.getPage(target);
+    const items = this.cardsFromHtml(html);
     if (!items.length && !allowEmpty) {
       throw Park.error('PARSE', 'HentaiZ đã tải trang nhưng không tìm thấy thẻ phim trong danh sách. Có thể cấu trúc HTML của trang đã thay đổi.');
     }
