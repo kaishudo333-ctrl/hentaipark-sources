@@ -1,6 +1,6 @@
 /* HentaiPark v2 — direct HTML video with web fallback. */
 Park.register({
-  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.13', minAppVersion: '0.15.0',
+  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.14', minAppVersion: '0.15.0',
   type: 'video', category: 'anime', color: '#8B75D7', language: 'vi',
   description: 'Hoạt hình 2D/3D: danh sách và thông tin phim',
   homepage: 'https://hentaiz2.com',
@@ -500,6 +500,21 @@ Park.register({
     return this.BASE + '/watch/' + encodeURIComponent(selectedId);
   },
 
+  async preparePlaylist(track) {
+    // Let the source HTTP client load the VOD playlist, then keep segment
+    // validation and playback in the app's native HLS implementation.
+    const response = await this.http.get(track.url, {
+      headers: track.headers, timeout: 10000
+    });
+    if (!response.ok) return null;
+    const finalUrl = Park.url.response(this, response, track.url);
+    if (finalUrl.origin !== new URL(track.url).origin) return null;
+    const manifest = response.body.trim();
+    if (!manifest.startsWith('#EXTM3U') || !manifest.includes('#EXTINF:') ||
+        !manifest.includes('#EXT-X-ENDLIST') || manifest.length > 2097152) return null;
+    return { ...track, url: finalUrl.href, hls: { manifest, keys: {} } };
+  },
+
   async videos(id, episodeId) {
     const url = this.episodeUrl(id, episodeId);
     const mode = this.config?.playback || '480';
@@ -527,17 +542,29 @@ Park.register({
             seen.add(target.href);
             tracks.push({ url: target.href, quality, format: 'hls',
               label: (quality ? quality + 'p ' : '') + (codec === 'h264' ? 'H.264' : 'HEVC'),
-              headers: { Referer: url } });
+              headers: { Origin: this.BASE, Referer: this.BASE + '/' } });
           }
           if (tracks.length) break;
         }
       }
     }
     if (tracks.length) {
-      if (mode === 'all') return tracks;
       const limit = Number(mode) || 480;
       tracks.sort((a, b) => a.quality - b.quality);
-      return [tracks.filter(t => t.quality <= limit).pop() || tracks[0]];
+      const ordered = [...tracks.filter(t => t.quality <= limit).reverse(), ...tracks.filter(t => t.quality > limit)];
+      const ready = [];
+      for (const track of ordered) {
+        let prepared;
+        try { prepared = await this.preparePlaylist(track); }
+        catch (error) {
+          if (!['HTTP', 'NETWORK', 'TIMEOUT'].includes(error.code)) throw error;
+        }
+        if (!prepared) continue;
+        ready.push(prepared);
+        if (mode !== 'all') break;
+      }
+      if (ready.length) return ready;
+      return ordered;
     }
     const { doc } = await this.getPage(url);
     for (const node of doc.querySelectorAll('video[src], video source[src]')) {
