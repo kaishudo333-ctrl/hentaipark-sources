@@ -1,10 +1,10 @@
 /* HentaiPark v2 — direct HTML video with web fallback. */
 Park.register({
-  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.10', minAppVersion: '0.15.0',
+  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.11', minAppVersion: '0.15.0',
   type: 'video', category: 'anime', color: '#8B75D7', language: 'vi',
   description: 'Hoạt hình 2D/3D: danh sách và thông tin phim',
   homepage: 'https://hentaiz2.com',
-  domains: ['hentaiz2.com', 'haiten.org'],
+  domains: ['hentaiz2.com', 'haiten.org', 'media-v2.animez.top'],
   network: { mode: 'auto', origin: 'https://hentaiz2.com', vpnHint: true },
   media: { mode: 'native', scope: 'session', origin: 'https://hentaiz2.com' },
   imageHeaders: { Referer: 'https://hentaiz2.com/', Accept: 'image/avif,image/webp,image/jpeg,image/png,*/*' },
@@ -484,8 +484,36 @@ Park.register({
   },
 
   async videos(id, episodeId) {
-    const { doc, url } = await this.episodePage(id, episodeId);
+    const { doc, html, url } = await this.episodePage(id, episodeId);
     const tracks = [], seen = new Set();
+    if (html.includes('livexPlayback')) {
+      const route = await this.routeData(url, 'livexPlayback');
+      if (route) {
+        const { read, root } = route;
+        const playback = read(root.livexPlayback);
+        const options = read(playback.options);
+        const defaults = read(playback.renditions);
+        const choices = [...(Array.isArray(options) ? options : []), defaults?.h264, defaults?.hevc];
+        // Only use URLs supplied for this session. Prefer AVC for Android compatibility.
+        for (const codec of ['h264', 'hevc']) {
+          for (const index of choices) {
+            const entry = read(index);
+            if (!entry || read(entry.codec) !== codec) continue;
+            const link = read(entry.playlistUrl);
+            if (typeof link !== 'string' || !link.startsWith('https://')) continue;
+            const target = Park.url.site(this, link, url);
+            if (!target || target.hostname !== 'media-v2.animez.top' || target.port ||
+                !/\.m3u8$/i.test(target.pathname) || seen.has(target.href)) continue;
+            const quality = Number(read(entry.resolution)) || 0;
+            seen.add(target.href);
+            tracks.push({ url: target.href, quality, format: 'hls',
+              label: (quality ? quality + 'p ' : '') + (codec === 'h264' ? 'H.264' : 'HEVC'),
+              headers: { Referer: url } });
+          }
+          if (tracks.length) break;
+        }
+      }
+    }
     for (const node of doc.querySelectorAll('video[src], video source[src]')) {
       const target = Park.url.site(this, node.getAttribute('src'), url);
       if (!target || target.protocol !== 'https:' || seen.has(target.href)) continue;
@@ -503,10 +531,10 @@ Park.register({
   },
 
   async webVideo(id, episodeId) {
-    const { doc, html } = await this.episodePage(id, episodeId);
+    const { doc, html, url } = await this.episodePage(id, episodeId);
     const embeddedUrl = this.embeddedPlayer(doc, html);
     if (!embeddedUrl) {
-      throw Park.error('UNSUPPORTED', 'Trang này chưa cung cấp player nhúng khả dụng');
+      return { url, navigationDomains: ['hentaiz2.com'], frameDomains: ['x.haiten.org'] };
     }
 
     const playerUrl = new URL(embeddedUrl);
