@@ -1,6 +1,6 @@
 /* HentaiPark v2 — direct HTML video with web fallback. */
 Park.register({
-  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.9', minAppVersion: '0.15.0',
+  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.10', minAppVersion: '0.15.0',
   type: 'video', category: 'anime', color: '#8B75D7', language: 'vi',
   description: 'Hoạt hình 2D/3D: danh sách và thông tin phim',
   homepage: 'https://hentaiz2.com',
@@ -217,6 +217,62 @@ Park.register({
     return items;
   },
 
+  async routeData(url, field) {
+    // SvelteKit serializes each route as a table of indexed values.
+    const endpoint = new URL(url);
+    if (endpoint.origin !== this.BASE || !/^\/(?:browse(?:\/(?:2d|3d))?|watch\/[^/]+)\/?$/.test(endpoint.pathname)) return null;
+    const path = endpoint.pathname.replace(/\/$/, '');
+    const response = await this.http.get(this.BASE + path + '/__data.json' + endpoint.search, {
+      timeout: 30000, headers: { Referer: url, Accept: 'application/json' }
+    });
+    Park.url.response(this, response, url);
+    if (!response.ok || response.body.length > 5242880) return null;
+    let payload;
+    try { payload = JSON.parse(response.body); } catch (_) { return null; }
+    if (!Array.isArray(payload?.nodes)) return null;
+    for (const node of payload.nodes) {
+      const table = node?.data;
+      if (!Array.isArray(table)) continue;
+      const read = i => Number.isInteger(i) && i >= 0 ? table[i] : undefined;
+      const root = table[0];
+      if (root && read(root[field])) return { read, root };
+    }
+    return null;
+  },
+
+  dataCover(read, row) {
+    for (const image of [row.backdropImage, row.posterImage]) {
+      const file = read(read(image)?.filePath);
+      if (typeof file === 'string' && /^\/[^/]/.test(file)) return this.imageUrl('https://storage.haiten.org' + file);
+    }
+    return '';
+  },
+
+  async dataListing(url, page) {
+      const route = await this.routeData(url, 'episodes');
+      if (!route) return null;
+      const { read, root } = route;
+      const rows = read(root.episodes);
+      if (!Array.isArray(rows)) return null;
+      const endpoint = new URL(url);
+      const items = [], seen = new Set();
+      for (const index of rows) {
+        const row = read(index);
+        const id = read(row?.slug), title = read(row?.title);
+        if (typeof id !== 'string' || !id || /[/?#]/.test(id) || id.includes('..') ||
+            typeof title !== 'string' || !title.trim() || seen.has(id)) continue;
+        const cover = this.dataCover(read, row);
+        const episode = read(row.episodeNumber);
+        items.push({ id, title, cover, coverAspect: 16 / 9, subtitle: episode ? 'Tập ' + episode : '' });
+        seen.add(id);
+      }
+      if (!items.length && rows.length) return null;
+      const current = Number(read(read(root.searchParams)?.page)) || page;
+      const hasNext = current >= page && current < Number(read(root.totalPages));
+      endpoint.searchParams.set('page', String(current + 1));
+      return { items, page, hasNext, cursor: hasNext ? endpoint.href : undefined };
+  },
+
   async listing(path, request, allowEmpty) {
     const page = Math.max(1, Math.floor(Number(request.page) || 1));
     let target = request.cursor || path;
@@ -228,6 +284,10 @@ Park.register({
 
     const { doc, html, url } = await this.getPage(target);
     const items = this.cardsFromHtml(html);
+    if (!items.length) {
+      const data = await this.dataListing(url, page);
+      if (data && (data.items.length || allowEmpty)) return data;
+    }
     if (!items.length && !allowEmpty) {
       throw Park.error('PARSE', 'HentaiZ đã tải trang nhưng không tìm thấy thẻ phim trong danh sách. Có thể cấu trúc HTML của trang đã thay đổi.');
     }
@@ -354,14 +414,27 @@ Park.register({
     const { doc, html, url } = await this.getPage('/watch/' + encodeURIComponent(id));
     const heading = doc.querySelector('main h1, main h2, h1, h2');
     const headingText = heading ? Park.html.text(heading).trim() : '';
-    const title = headingText.replace(/\s*[-–]\s*Tập\s*\d+\s*$/i, '').trim();
+    let title = headingText.replace(/\s*[-–]\s*Tập\s*\d+\s*$/i, '').trim();
+    let dataCover = '', dataDescription = '';
+    if (/\bepisode:\{id:/.test(html)) {
+      const route = await this.routeData(url, 'episode');
+      if (route) {
+        const { read, root } = route;
+        const row = read(root.episode);
+        if (read(row.slug) === id) {
+          title = read(row.title) || title;
+          dataCover = this.dataCover(read, row);
+          dataDescription = read(row.description) || '';
+        }
+      }
+    }
     if (!title) {
       throw Park.error('PARSE', 'Trang HentaiZ đã tải nhưng không tìm thấy tiêu đề phim');
     }
 
     const episodeAnchor = this.watchAnchors(doc)
       .find(anchor => this.idFromLink(anchor, url) === id);
-    let cover = this.pickCover(episodeAnchor);
+    let cover = dataCover || this.pickCover(episodeAnchor);
     if (!cover) {
       cover = this.imageUrl(doc.querySelector('meta[property="og:image"]')?.getAttribute('content') || '');
     }
@@ -370,7 +443,7 @@ Park.register({
     const descriptionLine = [...doc.querySelectorAll('main .text-muted-foreground')]
       .find(node => /lượt xem.*cập nhật/i.test(Park.html.text(node)));
     const descriptionNode = descriptionLine?.parentElement?.querySelector('p');
-    const description = Park.html.text(descriptionNode)
+    const description = dataDescription || Park.html.text(descriptionNode)
       || doc.querySelector('meta[name="description"]')?.getAttribute('content')
       || '';
 
