@@ -1,6 +1,6 @@
 /* HentaiPark v2 — direct HTML video with web fallback. */
 Park.register({
-  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.16', minAppVersion: '0.15.0',
+  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.17', minAppVersion: '0.15.0',
   type: 'video', category: 'anime', color: '#8B75D7', language: 'vi',
   description: 'Hoạt hình 2D/3D: danh sách và thông tin phim',
   homepage: 'https://hentaiz2.com',
@@ -620,7 +620,7 @@ Park.register({
   async webVideo(id, episodeId) {
     const url = this.episodeUrl(id, episodeId);
     const watchPage = { url, navigationDomains: ['hentaiz2.com'], frameDomains: ['x.haiten.org'] };
-    if (this.config?.playback === 'web') return watchPage;
+    if (!this.videos || this.config?.playback === 'web') return watchPage;
     let embeddedUrl;
     try {
       const { doc } = await this.getPage(url);
@@ -639,3 +639,12 @@ Park.register({
     };
   }
 });
+
+// 0.15.x appends __park_refresh even to prepared playlists. HentaiZ
+// returns 404 for that URL. Register only the web player on old runtimes.
+// API v2 exposes no app version. The built-in siteUserAgent setting and
+// support for reusing prepared HLS on Android both shipped in 0.16.1.
+if (!Park.manifest('hentaiz2').settings.some(setting => setting.key === 'siteUserAgent')) {
+  delete Park.__pending.videos;
+  Park.__pending.settings = [];
+}
