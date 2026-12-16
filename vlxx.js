@@ -1,12 +1,13 @@
-/* HentaiPark v2 — direct HTML video with web fallback. */
+/* HentaiPark v2 — native HTML and VLStream playback. */
 Park.register({
-  key: 'vlxx', name: 'VLXX', version: '0.1.4', minAppVersion: '0.15.0',
+  key: 'vlxx', name: 'VLXX', version: '0.1.5', minAppVersion: '0.15.0',
   type: 'video', category: 'adult', color: '#E34B45', language: 'vi',
   description: 'Danh sách và thông tin video VLXX',
   homepage: 'https://vlxx.rich',
   domains: ['vlxx.rich', 'www.vlxx.rich', 'img.vlxx.rich', 'play.vlstream.net'],
   network: { mode: 'auto', origin: 'https://vlxx.rich', vpnHint: true },
-  media: { mode: 'native', scope: 'session', origin: 'https://vlxx.rich' },
+  media: { mode: 'native', scope: 'session', origin: 'https://vlxx.rich',
+    domains: ['vlxx.rich', 'play.vlstream.net', 'gooqlevideo.com', 'p16-oec-sg.ibyteimg.com'] },
   imageHeaders: { Referer: 'https://vlxx.rich/' },
   linkPatterns: ['vlxx\\.rich/video/([^?#]+/\\d+)/?'],
   defaultFeed: 'latest',
@@ -35,11 +36,21 @@ Park.register({
     if (r.body.length > 4 * 1024 * 1024) throw Park.error('PARSE', 'Trang VLXX quá lớn');
     return { doc: Park.html.parse(r.body), html: r.body, url: finalUrl.href };
   },
+  adMarker(value) {
+    return /(?:^|[\s_./-])(?:ads?|adx|advertisement|sponsored|preroll|pre-roll|midroll|popunder|vast|quang-cao)(?:$|[\s_./-])/i.test(value || '');
+  },
+  isAd(node) {
+    for (let n = node; n && n.getAttribute; n = n.parentElement) {
+      if (['class','id','rel'].some(k => this.adMarker(n.getAttribute(k))) ||
+          n.getAttribute('data-ad-slot') || n.getAttribute('data-ad-client')) return true;
+    }
+    return false;
+  },
   cards(doc) {
     const out = [], seen = new Set();
     for (const card of doc.querySelectorAll('#video-list .video-item, .video-item')) {
       const a = card.querySelector('.video-name a[href], a[href*="/video/"]');
-      if (!a) continue;
+      if (!a || this.isAd(a)) continue;
       let u; try { u = new URL(a.getAttribute('href') || '', this.BASE); } catch (_) { continue; }
       if (!this.siteUrl(u.href) || !/^\/video\/.+\/\d+\/?$/.test(u.pathname)) continue;
       const parts = u.pathname.replace(/^\/video\//, '').replace(/\/+$/,'');
@@ -95,7 +106,7 @@ Park.register({
   async detail(id) {
     id = this.validId(id);
     const url = this.BASE + '/video/' + id + '/';
-    const {doc, html, url: finalUrl} = await this.getPage(url);
+    const {doc, url: finalUrl} = await this.getPage(url);
     const title = doc.querySelector('#container h1.page-title')?.textContent?.trim()
       || doc.querySelector('meta[property="og:title"]')?.getAttribute('content') || '';
     const idNum = id.split('/').pop();
@@ -113,18 +124,51 @@ Park.register({
         seen.add(href); tags.push({ name: label, keyword: label });
       }
     }
-    const embed = /(?:src|data-src)=["'](https?:\/\/play\.vlstream\.net\/embed\/[^"']+)["']/i.exec(html)?.[1] || '';
+    const embed = this.playerUrl(doc);
     return { id, title, cover, coverAspect: 4/3, url: finalUrl,
       description: doc.querySelector('meta[name="description"]')?.getAttribute('content') || '',
       tags: tags.length ? [{ namespace: 'category', label: 'Danh mục', tags }] : [],
       externalPlayer: embed || undefined };
   },
+  playerUrl(doc) {
+    for (const frame of doc.querySelectorAll('iframe, [data-original-tag="iframe"]')) {
+      if (this.isAd(frame)) continue;
+      const src = frame.getAttribute('data-src') || frame.getAttribute('src');
+      if (!src) continue;
+      const player = Park.url.site(this, src, this.BASE);
+      if (player && player.origin === 'https://play.vlstream.net' && /^\/embed\/[\w-]+(?:\/[\w-]+)?\/?$/.test(player.pathname)) return player.href;
+    }
+    return '';
+  },
+  async resolvePlayer(doc, url, id) {
+    const frame = this.playerUrl(doc);
+    if (frame) return frame;
+    const box = doc.querySelector('#video[data-id]');
+    const number = box?.getAttribute('data-id');
+    if (!number || number !== id.split('/')[1]) return '';
+    const server = box.getAttribute('data-sv') || '1';
+    if (!/^\d+$/.test(server)) return '';
+    const endpoint = this.BASE + '/ajax.php';
+    const response = await this.http.request({
+      url: endpoint, method: 'POST', timeout: 15000,
+      form: { vlxx_server: '2', id: number, server },
+      headers: { Referer: url, 'X-Requested-With': 'XMLHttpRequest' }
+    });
+    Park.url.response(this, response, endpoint);
+    if (!response.ok) throw Park.error('HTTP', 'VLXX HTTP ' + response.status, { status: response.status });
+    let data;
+    try { data = JSON.parse(response.body); } catch (_) { return ''; }
+    return typeof data?.player === 'string' ? this.playerUrl(Park.html.parse(data.player)) : '';
+  },
   async videos(id) {
-    const { doc, url } = await this.getPage('/video/' + this.validId(id) + '/');
+    id = this.validId(id);
+    const { doc, url } = await this.getPage('/video/' + id + '/');
     const tracks = [], seen = new Set();
     for (const node of doc.querySelectorAll('video[src], video source[src]')) {
+      if (this.isAd(node)) continue;
       const target = Park.url.site(this, node.getAttribute('src'), url);
-      if (!target || target.protocol !== 'https:' || seen.has(target.href)) continue;
+      if (!target || target.protocol !== 'https:' || this.adMarker(target.hostname) ||
+          this.adMarker(target.pathname) || seen.has(target.href)) continue;
       const type = node.getAttribute('type') || '';
       const hls = /\.m3u8$/i.test(target.pathname) || /mpegurl/i.test(type);
       if (!hls && !/\.mp4$/i.test(target.pathname) && !/^video\/mp4\b/i.test(type)) continue;
@@ -134,14 +178,35 @@ Park.register({
         format: hls ? 'hls' : 'mp4', headers: { Referer: url }
       });
     }
+    if (tracks.length) return tracks;
+    const player = await this.resolvePlayer(doc, url, id);
+    if (player) {
+      // Read the player's JSON only. Never execute page scripts or load ad tags.
+      const { html } = await this.getPage(player);
+      const match = /window\.__SRC\s*=\s*(\[[^;]*?\])\s*;/.exec(html);
+      let sources;
+      try { sources = match && JSON.parse(match[1]); } catch (_) { sources = null; }
+      for (const source of Array.isArray(sources) ? sources : []) {
+        if (source?.type !== 'hls' || typeof source.file !== 'string') continue;
+        let media;
+        try { media = new URL(source.file); } catch (_) { continue; }
+        if (media.protocol !== 'https:' || media.username || media.password || media.port ||
+            !media.hostname.endsWith('.gooqlevideo.com') || !/^\/manifest-s\d+\//.test(media.pathname) ||
+            this.adMarker(media.pathname) || seen.has(media.href)) continue;
+        seen.add(media.href);
+        tracks.push({ url: media.href, label: source.label || 'HLS', quality: 0, format: 'hls' });
+      }
+    }
     if (!tracks.length) throw Park.error('UNSUPPORTED', 'Không có video trực tiếp');
     return tracks;
   },
   async webVideo(id) {
+    id = this.validId(id);
+    const { doc, url } = await this.getPage('/video/' + id + '/');
+    const player = await this.resolvePlayer(doc, url, id);
+    if (!player) throw Park.error('UNSUPPORTED', 'Không tìm thấy trình phát VLXX. Đã chặn tự mở trang có quảng cáo.');
     return {
-      url: this.BASE + '/video/' + this.validId(id) + '/',
-      navigationDomains: ['vlxx.rich', 'www.vlxx.rich'],
-      frameDomains: ['play.vlstream.net']
+      url: player, navigationDomains: ['play.vlstream.net'], frameDomains: []
     };
   }
 });
