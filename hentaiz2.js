@@ -1,6 +1,6 @@
 /* HentaiPark v2 — direct HTML video with web fallback. */
 Park.register({
-  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.15', minAppVersion: '0.15.0',
+  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.16', minAppVersion: '0.15.0',
   type: 'video', category: 'anime', color: '#8B75D7', language: 'vi',
   description: 'Hoạt hình 2D/3D: danh sách và thông tin phim',
   homepage: 'https://hentaiz2.com',
@@ -426,6 +426,14 @@ Park.register({
     }
   },
 
+  descriptionText(value) {
+    if (typeof value !== 'string' || !value.trim()) return '';
+    const text = Park.html.unescape(value);
+    if (!/<[a-z][^>]*>/i.test(text)) return text.trim();
+    const body = Park.html.parse('<body>' + text + '</body>').body;
+    return Park.html.paragraphs(body).join('\n');
+  },
+
   async detail(id) {
     id = this.validId(id);
     const { doc, html, url } = await this.getPage('/watch/' + encodeURIComponent(id));
@@ -460,9 +468,9 @@ Park.register({
     const descriptionLine = [...doc.querySelectorAll('main .text-muted-foreground')]
       .find(node => /lượt xem.*cập nhật/i.test(Park.html.text(node)));
     const descriptionNode = descriptionLine?.parentElement?.querySelector('p');
-    const description = dataDescription || Park.html.text(descriptionNode)
-      || doc.querySelector('meta[name="description"]')?.getAttribute('content')
-      || '';
+    const description = this.descriptionText(dataDescription)
+      || this.descriptionText(Park.html.text(descriptionNode))
+      || this.descriptionText(doc.querySelector('meta[name="description"]')?.getAttribute('content'));
 
     const tags = [];
     const seenTags = new Set();
@@ -500,6 +508,20 @@ Park.register({
     return this.BASE + '/watch/' + encodeURIComponent(selectedId);
   },
 
+  async checkFragment(uri, base, headers, firstSegment) {
+    const target = uri && Park.url.site(this, uri, base.href);
+    if (!target || target.origin !== base.origin) return false;
+    const result = await this.http.get(target.href, {
+      mode: 'native', timeout: 6000, responseType: 'base64', followRedirects: false,
+      headers: firstSegment ? { ...headers, Range: 'bytes=0-63' } : headers
+    });
+    if (result.status !== 200 && !(firstSegment && result.status === 206)) return false;
+    if (!result.body || /^(?:text\/|application\/json)/i.test(result.headers?.['content-type'] || '')) return false;
+    const box = atob(result.body.slice(0, 12)).slice(4, 8);
+    return firstSegment ? ['styp', 'moof', 'sidx', 'emsg', 'prft', 'ftyp'].includes(box)
+      : ['ftyp', 'moov'].includes(box);
+  },
+
   async preparePlaylist(track) {
     // Match the native player. A browser-only success can hide a rejected stream.
     const response = await this.http.get(track.url, {
@@ -515,14 +537,11 @@ Park.register({
     const map = /^#EXT-X-MAP:([^\r\n]*)/m.exec(manifest);
     if (map && !map[1].includes('BYTERANGE=')) {
       const uri = /(?:^|,)\s*URI="([^"]+)"/.exec(map[1]);
-      const init = uri && Park.url.site(this, uri[1], finalUrl.href);
-      if (!init || init.origin !== finalUrl.origin) return null;
-      const result = await this.http.get(init.href, {
-        mode: 'native', headers: track.headers, timeout: 6000,
-        responseType: 'base64', followRedirects: false
-      });
-      if (result.status !== 200 || !result.body ||
-          /^(?:text\/|application\/json)/i.test(result.headers?.['content-type'] || '')) return null;
+      if (!await this.checkFragment(uri?.[1], finalUrl, track.headers, false)) return null;
+      if (!manifest.includes('#EXT-X-BYTERANGE:') && !manifest.includes('#EXT-X-KEY:')) {
+        const first = manifest.split(/\r?\n/).find(line => line.trim() && !line.trim().startsWith('#'));
+        if (!await this.checkFragment(first?.trim(), finalUrl, track.headers, true)) return null;
+      }
     }
     return { ...track, url: finalUrl.href, hls: { manifest, keys: {} } };
   },
@@ -600,6 +619,8 @@ Park.register({
 
   async webVideo(id, episodeId) {
     const url = this.episodeUrl(id, episodeId);
+    const watchPage = { url, navigationDomains: ['hentaiz2.com'], frameDomains: ['x.haiten.org'] };
+    if (this.config?.playback === 'web') return watchPage;
     let embeddedUrl;
     try {
       const { doc } = await this.getPage(url);
@@ -607,9 +628,7 @@ Park.register({
     } catch (error) {
       if (!['HTTP', 'NETWORK', 'TIMEOUT'].includes(error.code)) throw error;
     }
-    if (!embeddedUrl) {
-      return { url, navigationDomains: ['hentaiz2.com'], frameDomains: ['x.haiten.org'] };
-    }
+    if (!embeddedUrl) return watchPage;
 
     const playerUrl = new URL(embeddedUrl);
     playerUrl.searchParams.set('autoplay', '1');
