@@ -1,6 +1,6 @@
 /* HentaiPark v2 — direct HTML video with web fallback. */
 Park.register({
-  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.11', minAppVersion: '0.15.0',
+  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.12', minAppVersion: '0.15.0',
   type: 'video', category: 'anime', color: '#8B75D7', language: 'vi',
   description: 'Hoạt hình 2D/3D: danh sách và thông tin phim',
   homepage: 'https://hentaiz2.com',
@@ -171,14 +171,29 @@ Park.register({
     return match ? this.decodeHtml(match[2]) : '';
   },
 
+  adMarker(value) {
+    return /(?:^|[\s_./-])(?:ads?|advert(?:isement|ising)?|sponsored|preroll|pre-roll|midroll|popunder|adslot|adserver|adbanner|vast)(?:$|[\s_./-])/i.test(value || '');
+  },
+
+  adNode(node) {
+    for (let n = node; n && n.getAttribute; n = n.parentElement) {
+      if (this.adMarker(n.getAttribute('class')) || this.adMarker(n.getAttribute('id')) ||
+          n.getAttribute('data-ad-slot') || n.getAttribute('data-ad-client')) return true;
+    }
+    return false;
+  },
+
   cardsFromHtml(html) {
     const items = [];
     const seen = new Set();
     // Parse the server-rendered anchor markup directly. This avoids relying on
     // selector support in the app's lightweight HTML parser.
-    const anchors = String(html || '').match(/<a\b[^>]*>[\s\S]*?<\/a\s*>/gi) || [];
+    const markup = String(html || '').replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '');
+    const anchors = markup.match(/<a\b[^>]*>[\s\S]*?<\/a\s*>/gi) || [];
     for (const anchor of anchors) {
-      const href = this.attr(anchor.match(/^<a\b[^>]*>/i)?.[0] || anchor, 'href');
+      const tag = anchor.match(/^<a\b[^>]*>/i)?.[0] || anchor;
+      if (['class', 'id', 'rel'].some(name => this.adMarker(this.attr(tag, name)))) continue;
+      const href = this.attr(tag, 'href');
       const id = this.idFromLink({ getAttribute: name => name === 'href' ? href : '' }, this.BASE);
       if (!id || seen.has(id)) continue;
 
@@ -389,14 +404,10 @@ Park.register({
       .map(({ id, title }) => ({ id, title }));
   },
 
-  embeddedPlayer(doc, html) {
-    let source = doc.querySelector('iframe[src*="x.haiten.org/watch"], [data-original-tag="iframe"][src*="x.haiten.org/watch"]')
-      ?.getAttribute('src') || '';
-
-    if (!source) {
-      const match = /(?:src|data-src)=["'](https:\/\/x\.haiten\.org\/watch\?[^"']+)["']/i.exec(html || '');
-      source = match?.[1] || '';
-    }
+  embeddedPlayer(doc) {
+    const frame = [...doc.querySelectorAll('iframe, [data-original-tag="iframe"]')]
+      .find(n => !this.adNode(n) && /^https:\/\/x\.haiten\.org\/watch\?/.test(n.getAttribute('data-src') || n.getAttribute('src') || ''));
+    const source = frame?.getAttribute('data-src') || frame?.getAttribute('src');
     if (!source) return '';
 
     try {
@@ -514,9 +525,12 @@ Park.register({
         }
       }
     }
+    if (tracks.length) return tracks;
     for (const node of doc.querySelectorAll('video[src], video source[src]')) {
+      if (this.adNode(node)) continue;
       const target = Park.url.site(this, node.getAttribute('src'), url);
-      if (!target || target.protocol !== 'https:' || seen.has(target.href)) continue;
+      if (!target || target.protocol !== 'https:' || seen.has(target.href) ||
+          this.adMarker(target.pathname) || this.adMarker(target.hostname)) continue;
       const type = node.getAttribute('type') || '';
       const hls = /\.m3u8$/i.test(target.pathname) || /mpegurl/i.test(type);
       if (!hls && !/\.mp4$/i.test(target.pathname) && !/^video\/mp4\b/i.test(type)) continue;
@@ -531,10 +545,10 @@ Park.register({
   },
 
   async webVideo(id, episodeId) {
-    const { doc, html, url } = await this.episodePage(id, episodeId);
-    const embeddedUrl = this.embeddedPlayer(doc, html);
+    const { doc } = await this.episodePage(id, episodeId);
+    const embeddedUrl = this.embeddedPlayer(doc);
     if (!embeddedUrl) {
-      return { url, navigationDomains: ['hentaiz2.com'], frameDomains: ['x.haiten.org'] };
+      throw Park.error('UNSUPPORTED', 'Không có luồng phát trực tiếp hoặc player nhúng. Đã chặn tự mở trang có quảng cáo.');
     }
 
     const playerUrl = new URL(embeddedUrl);
