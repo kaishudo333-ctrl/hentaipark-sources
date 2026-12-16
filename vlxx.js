@@ -1,11 +1,12 @@
-/* HentaiPark v2 source — VLXX. Cards and metadata only; playback remains on the source website. */
+/* HentaiPark v2 — direct HTML video with web fallback. */
 Park.register({
-  key: 'vlxx', name: 'VLXX', version: '0.1.2', minAppVersion: '0.15.0',
-  type: 'video', category: 'jav', color: '#E34B45', language: 'vi',
+  key: 'vlxx', name: 'VLXX', version: '0.1.4', minAppVersion: '0.15.0',
+  type: 'video', category: 'adult', color: '#E34B45', language: 'vi',
   description: 'Danh sách và thông tin video VLXX',
   homepage: 'https://vlxx.rich',
   domains: ['vlxx.rich', 'www.vlxx.rich', 'img.vlxx.rich', 'play.vlstream.net'],
   network: { mode: 'auto', origin: 'https://vlxx.rich', vpnHint: true },
+  media: { mode: 'native', scope: 'session', origin: 'https://vlxx.rich' },
   imageHeaders: { Referer: 'https://vlxx.rich/' },
   linkPatterns: ['vlxx\\.rich/video/([^?#]+/\\d+)/?'],
   defaultFeed: 'latest',
@@ -24,7 +25,9 @@ Park.register({
     return v;
   },
   async getPage(pathOrUrl) {
-    const url = new URL(pathOrUrl, this.BASE).href;
+    const target = Park.url.site(this, pathOrUrl);
+    if (!target) throw Park.error('CONFIG', 'Địa chỉ VLXX không hợp lệ');
+    const url = target.href;
     const r = await this.http.get(url, { timeout: 25000, headers: { Referer: this.BASE + '/' } });
     if (r.status === 404) throw Park.error('NOT_FOUND', 'Không tìm thấy nội dung');
     if (!r.ok) throw Park.error('HTTP', 'VLXX trả về HTTP ' + r.status, { status: r.status });
@@ -69,10 +72,11 @@ Park.register({
     const target = req.cursor || (page > 1 ? path.replace(/\/$/, '') + '/page/' + page + '/' : path);
     const {doc, url} = await this.getPage(target);
     let next = '';
-    for (const a of doc.querySelectorAll('.pagination a[href], .page-nav a[href], a[title*="Next"]')) {
+    for (const a of doc.querySelectorAll('.pagination a[href], .page-nav a[href], a[title*="Next"], a[rel="next"]')) {
       const label = Park.html.text(a), href = a.getAttribute('href') || '';
-      if (label.includes('→') || /next|tiếp/i.test(a.getAttribute('title') || '')) {
-        next = new URL(href, url).href; break;
+      const target = href && Park.url.site(this, href, url);
+      if (target && target.href !== url && (a.getAttribute('rel') === 'next' || /→|›|»|next|tiếp/i.test(label + ' ' + (a.getAttribute('title') || '')))) {
+        next = target.href; break;
       }
     }
     return { items: this.cards(doc), page, hasNext: !!next, cursor: next || undefined };
@@ -105,7 +109,7 @@ Park.register({
       const label = Park.html.text(a), href = a.getAttribute('href') || '';
       if (!label || !href || seen.has(href)) continue;
       let p; try { p = new URL(href, this.BASE); } catch (_) { continue; }
-      if (p.hostname.endsWith('vlxx.rich') && /^\/(jav|vietsub|khong-che|phim-sex-hay)\//.test(p.pathname)) {
+      if ((p.hostname === 'vlxx.rich' || p.hostname.endsWith('.vlxx.rich')) && /^\/(jav|vietsub|khong-che|phim-sex-hay)\//.test(p.pathname)) {
         seen.add(href); tags.push({ name: label, keyword: label });
       }
     }
@@ -115,7 +119,29 @@ Park.register({
       tags: tags.length ? [{ namespace: 'category', label: 'Danh mục', tags }] : [],
       externalPlayer: embed || undefined };
   },
-  async videos() {
-    throw Park.error('UNSUPPORTED', 'Nguồn phát là player nhúng của VLXX; mở trang gốc để xem.');
+  async videos(id) {
+    const { doc, url } = await this.getPage('/video/' + this.validId(id) + '/');
+    const tracks = [], seen = new Set();
+    for (const node of doc.querySelectorAll('video[src], video source[src]')) {
+      const target = Park.url.site(this, node.getAttribute('src'), url);
+      if (!target || target.protocol !== 'https:' || seen.has(target.href)) continue;
+      const type = node.getAttribute('type') || '';
+      const hls = /\.m3u8$/i.test(target.pathname) || /mpegurl/i.test(type);
+      if (!hls && !/\.mp4$/i.test(target.pathname) && !/^video\/mp4\b/i.test(type)) continue;
+      seen.add(target.href);
+      tracks.push({
+        url: target.href, quality: 0, label: node.getAttribute('label') || (hls ? 'HLS' : 'MP4'),
+        format: hls ? 'hls' : 'mp4', headers: { Referer: url }
+      });
+    }
+    if (!tracks.length) throw Park.error('UNSUPPORTED', 'Không có video trực tiếp');
+    return tracks;
+  },
+  async webVideo(id) {
+    return {
+      url: this.BASE + '/video/' + this.validId(id) + '/',
+      navigationDomains: ['vlxx.rich', 'www.vlxx.rich'],
+      frameDomains: ['play.vlstream.net']
+    };
   }
 });

@@ -1,11 +1,12 @@
-/* HentaiPark v2 source — HentaiZ. Catalog metadata and first-party embedded player. */
+/* HentaiPark v2 — direct HTML video with web fallback. */
 Park.register({
-  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.8', minAppVersion: '0.15.0',
+  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.9', minAppVersion: '0.15.0',
   type: 'video', category: 'anime', color: '#8B75D7', language: 'vi',
   description: 'Hoạt hình 2D/3D: danh sách và thông tin phim',
   homepage: 'https://hentaiz2.com',
   domains: ['hentaiz2.com', 'haiten.org'],
   network: { mode: 'auto', origin: 'https://hentaiz2.com', vpnHint: true },
+  media: { mode: 'native', scope: 'session', origin: 'https://hentaiz2.com' },
   imageHeaders: { Referer: 'https://hentaiz2.com/', Accept: 'image/avif,image/webp,image/jpeg,image/png,*/*' },
   linkPatterns: ['hentaiz2\\.com/watch/([^?#]+)'],
   defaultFeed: 'latest',
@@ -66,9 +67,10 @@ Park.register({
   },
 
   imageUrl(value) {
+    if (!value) return '';
     try {
       const url = new URL(value, this.BASE);
-      if (url.protocol !== 'https:' || url.hostname !== 'storage.haiten.org' || url.port) return '';
+      if (url.protocol !== 'https:' || !this.siteUrl(url.href) || url.port) return '';
       return url.href;
     } catch (_) {
       return '';
@@ -198,7 +200,7 @@ Park.register({
       for (const tag of imageTags) {
         const srcset = this.attr(tag, 'srcset') || this.attr(tag, 'data-srcset');
         const candidates = srcset ? srcset.split(',').map(part => { const bits = part.trim().split(/\s+/); const width = /^(\d+)w$/.exec(bits[1] || ''); return { url: bits[0], score: width ? Number(width[1]) : 0 }; }).sort((a, b) => b.score - a.score).map(item => item.url) : [];
-        candidates.push(this.attr(tag, 'data-src'), this.attr(tag, 'data-lazy-src'), this.attr(tag, 'src'));
+        candidates.push(this.attr(tag, 'data-src'), this.attr(tag, 'data-lazy-src'), this.attr(tag, 'data-original'), this.attr(tag, 'src'));
         for (const candidate of candidates) {
           if (!candidate || /^data:/i.test(candidate)) continue;
           cover = this.imageUrl(candidate);
@@ -236,7 +238,7 @@ Park.register({
       const label = Park.html.text(anchor);
       let candidate;
       try { candidate = new URL(href, url); } catch (_) { continue; }
-      if ((/next|tiếp|sau|›|»/i.test(label) || anchor.getAttribute('aria-label') === 'Next')
+      if (candidate.href !== url && !this.idFromLink(anchor, url) && (anchor.getAttribute('rel') === 'next' || /next|tiếp|sau|›|»/i.test(label) || anchor.getAttribute('aria-label') === 'Next')
           && candidate.protocol === 'https:' && candidate.hostname === 'hentaiz2.com') {
         next = candidate.href;
         break;
@@ -398,14 +400,37 @@ Park.register({
     };
   },
 
-  async webVideo(id, episodeId) {
+  async episodePage(id, episodeId) {
     id = this.validId(id);
     const selectedId = episodeId && episodeId !== '_' ? this.validId(episodeId) : id;
     if (this.episodeBase(selectedId) !== this.episodeBase(id)) {
       throw Park.error('NOT_FOUND', 'Tập phim không thuộc nội dung này');
     }
 
-    const { doc, html } = await this.getPage('/watch/' + encodeURIComponent(selectedId));
+    return this.getPage('/watch/' + encodeURIComponent(selectedId));
+  },
+
+  async videos(id, episodeId) {
+    const { doc, url } = await this.episodePage(id, episodeId);
+    const tracks = [], seen = new Set();
+    for (const node of doc.querySelectorAll('video[src], video source[src]')) {
+      const target = Park.url.site(this, node.getAttribute('src'), url);
+      if (!target || target.protocol !== 'https:' || seen.has(target.href)) continue;
+      const type = node.getAttribute('type') || '';
+      const hls = /\.m3u8$/i.test(target.pathname) || /mpegurl/i.test(type);
+      if (!hls && !/\.mp4$/i.test(target.pathname) && !/^video\/mp4\b/i.test(type)) continue;
+      seen.add(target.href);
+      tracks.push({
+        url: target.href, quality: 0, label: node.getAttribute('label') || (hls ? 'HLS' : 'MP4'),
+        format: hls ? 'hls' : 'mp4', headers: { Referer: url }
+      });
+    }
+    if (!tracks.length) throw Park.error('UNSUPPORTED', 'Không có video trực tiếp');
+    return tracks;
+  },
+
+  async webVideo(id, episodeId) {
+    const { doc, html } = await this.episodePage(id, episodeId);
     const embeddedUrl = this.embeddedPlayer(doc, html);
     if (!embeddedUrl) {
       throw Park.error('UNSUPPORTED', 'Trang này chưa cung cấp player nhúng khả dụng');
