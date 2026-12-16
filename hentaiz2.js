@@ -1,13 +1,13 @@
 /* HentaiPark v2 — direct HTML video with web fallback. */
 Park.register({
-  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.14', minAppVersion: '0.15.0',
+  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.15', minAppVersion: '0.15.0',
   type: 'video', category: 'anime', color: '#8B75D7', language: 'vi',
   description: 'Hoạt hình 2D/3D: danh sách và thông tin phim',
   homepage: 'https://hentaiz2.com',
   domains: ['hentaiz2.com', 'haiten.org', 'media-v2.animez.top'],
   network: { mode: 'auto', origin: 'https://hentaiz2.com' },
   settings: [{ key: 'playback', type: 'select', label: 'Cách phát video', default: '480', options: [
-    { value: '480', label: '480p (tải nhanh)' },
+    { value: '480', label: 'Ưu tiên 480p (tự đổi khi lỗi)' },
     { value: '720', label: '720p' },
     { value: 'all', label: 'Tất cả độ phân giải' },
     { value: 'web', label: 'Trình phát web (có thể có quảng cáo)' }
@@ -501,10 +501,9 @@ Park.register({
   },
 
   async preparePlaylist(track) {
-    // Let the source HTTP client load the VOD playlist, then keep segment
-    // validation and playback in the app's native HLS implementation.
+    // Match the native player. A browser-only success can hide a rejected stream.
     const response = await this.http.get(track.url, {
-      headers: track.headers, timeout: 10000
+      mode: 'native', headers: track.headers, timeout: 10000
     });
     if (!response.ok) return null;
     const finalUrl = Park.url.response(this, response, track.url);
@@ -512,6 +511,19 @@ Park.register({
     const manifest = response.body.trim();
     if (!manifest.startsWith('#EXTM3U') || !manifest.includes('#EXTINF:') ||
         !manifest.includes('#EXT-X-ENDLIST') || manifest.length > 2097152) return null;
+    // Fragmented MP4 requires a small initialization file before playback.
+    const map = /^#EXT-X-MAP:([^\r\n]*)/m.exec(manifest);
+    if (map && !map[1].includes('BYTERANGE=')) {
+      const uri = /(?:^|,)\s*URI="([^"]+)"/.exec(map[1]);
+      const init = uri && Park.url.site(this, uri[1], finalUrl.href);
+      if (!init || init.origin !== finalUrl.origin) return null;
+      const result = await this.http.get(init.href, {
+        mode: 'native', headers: track.headers, timeout: 6000,
+        responseType: 'base64', followRedirects: false
+      });
+      if (result.status !== 200 || !result.body ||
+          /^(?:text\/|application\/json)/i.test(result.headers?.['content-type'] || '')) return null;
+    }
     return { ...track, url: finalUrl.href, hls: { manifest, keys: {} } };
   },
 
@@ -564,7 +576,8 @@ Park.register({
         if (mode !== 'all') break;
       }
       if (ready.length) return ready;
-      return ordered;
+      // HentaiPark switches to webVideo only on UNSUPPORTED.
+      throw Park.error('UNSUPPORTED', 'Không tải được luồng HLS. Chuyển sang trình phát web.');
     }
     const { doc } = await this.getPage(url);
     for (const node of doc.querySelectorAll('video[src], video source[src]')) {
@@ -587,13 +600,15 @@ Park.register({
 
   async webVideo(id, episodeId) {
     const url = this.episodeUrl(id, episodeId);
-    if (this.config?.playback === 'web') {
-      return { url, navigationDomains: ['hentaiz2.com'], frameDomains: ['x.haiten.org'] };
+    let embeddedUrl;
+    try {
+      const { doc } = await this.getPage(url);
+      embeddedUrl = this.embeddedPlayer(doc);
+    } catch (error) {
+      if (!['HTTP', 'NETWORK', 'TIMEOUT'].includes(error.code)) throw error;
     }
-    const { doc } = await this.getPage(url);
-    const embeddedUrl = this.embeddedPlayer(doc);
     if (!embeddedUrl) {
-      throw Park.error('UNSUPPORTED', 'Không có luồng phát trực tiếp hoặc player nhúng. Đã chặn tự mở trang có quảng cáo.');
+      return { url, navigationDomains: ['hentaiz2.com'], frameDomains: ['x.haiten.org'] };
     }
 
     const playerUrl = new URL(embeddedUrl);
