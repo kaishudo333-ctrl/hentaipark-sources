@@ -1,6 +1,6 @@
 /* HentaiPark v2 — direct HTML video with web fallback. */
 Park.register({
-  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.17', minAppVersion: '0.15.0',
+  key: 'hentaiz2', name: 'HentaiZ', version: '0.1.18', minAppVersion: '0.15.0',
   type: 'video', category: 'anime', color: '#8B75D7', language: 'vi',
   description: 'Hoạt hình 2D/3D: danh sách và thông tin phim',
   homepage: 'https://hentaiz2.com',
@@ -10,8 +10,10 @@ Park.register({
     { value: '480', label: 'Ưu tiên 480p (tự đổi khi lỗi)' },
     { value: '720', label: '720p' },
     { value: 'all', label: 'Tất cả độ phân giải' },
-    { value: 'web', label: 'Trình phát web (có thể có quảng cáo)' }
-  ] }],
+    { value: 'web', label: 'Trình phát web' }
+  ] }, {
+    key: 'useWatchPage', type: 'switch', label: 'Dùng trang gốc khi phát web (có quảng cáo)', default: false
+  }],
   media: { mode: 'native', scope: 'session', origin: 'https://hentaiz2.com' },
   imageHeaders: { Referer: 'https://hentaiz2.com/', Accept: 'image/avif,image/webp,image/jpeg,image/png,*/*' },
   linkPatterns: ['hentaiz2\\.com/watch/([^?#]+)'],
@@ -238,13 +240,13 @@ Park.register({
     return items;
   },
 
-  async routeData(url, field) {
+  async routeData(url, field, timeout = 30000) {
     // SvelteKit serializes each route as a table of indexed values.
     const endpoint = new URL(url);
     if (endpoint.origin !== this.BASE || !/^\/(?:browse(?:\/(?:2d|3d))?|watch\/[^/]+)\/?$/.test(endpoint.pathname)) return null;
     const path = endpoint.pathname.replace(/\/$/, '');
     const response = await this.http.get(this.BASE + path + '/__data.json' + endpoint.search, {
-      timeout: 30000, headers: { Referer: url, Accept: 'application/json' }
+      timeout, headers: { Referer: url, Accept: 'application/json' }
     });
     Park.url.response(this, response, url);
     if (!response.ok || response.body.length > 5242880) return null;
@@ -410,20 +412,39 @@ Park.register({
       .map(({ id, title }) => ({ id, title }));
   },
 
-  embeddedPlayer(doc) {
-    const frame = [...doc.querySelectorAll('iframe, [data-original-tag="iframe"]')]
-      .find(n => !this.adNode(n) && /^https:\/\/x\.haiten\.org\/watch\?/.test(n.getAttribute('data-src') || n.getAttribute('src') || ''));
-    const source = frame?.getAttribute('data-src') || frame?.getAttribute('src');
-    if (!source) return '';
+  async embeddedPlayer(url) {
+    // The watch page loads the player on demand. Resolve it without running
+    // the page's banner and overlay scripts in the playback WebView.
+    const route = await this.routeData(url, 'episode', 5000);
+    if (!route) return null;
+    const { read, root } = route;
+    const episode = read(root.episode);
+    if (read(episode?.hasEmbed) !== true || read(episode.slug) !== decodeURIComponent(url.slice(url.lastIndexOf('/') + 1))) return null;
+    const id = read(episode.id);
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) return null;
 
-    try {
-      const url = new URL(source.replace(/&amp;/g, '&'), this.BASE);
-      if (url.protocol !== 'https:' || url.hostname !== 'x.haiten.org' || url.port
-          || url.pathname !== '/watch' || !this.siteUrl(url.href)) return '';
-      return url.href;
-    } catch (_) {
-      return '';
-    }
+    // SvelteKit remote queries use a base64url-encoded table of arguments.
+    const args = JSON.stringify([['__skrao', 1], { episodeId: 2 }, id]);
+    const payload = btoa(args).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const endpoint = this.BASE + '/_app/remote/1edhnia/getEpisodeEmbedUrl?payload=' + payload;
+    const response = await this.http.get(endpoint, {
+      timeout: 5000, followRedirects: false, headers: { Referer: url, Accept: 'application/json' }
+    });
+    if (!response.ok || response.body.length > 65536) return null;
+    if (Park.url.response(this, response, endpoint).origin !== this.BASE) return null;
+    const result = response.json();
+    if (result?.type !== 'result' || typeof result.data !== 'string') return null;
+    let table;
+    try { table = JSON.parse(result.data); } catch (_) { return null; }
+    if (!Array.isArray(table)) return null;
+    const at = i => Number.isInteger(i) && i >= 0 ? table[i] : undefined;
+    const data = at(table[0]?._);
+    const raw = at(data?.embedUrl);
+    if (typeof raw !== 'string' || !raw.startsWith('https://x.haiten.org/watch?')) return null;
+    const player = Park.url.site(this, raw);
+    const video = player?.searchParams.get('v');
+    if (!video?.trim()) return null;
+    return 'https://x.haiten.org/watch?v=' + encodeURIComponent(video) + '&shutup=1';
   },
 
   descriptionText(value) {
@@ -620,23 +641,14 @@ Park.register({
   async webVideo(id, episodeId) {
     const url = this.episodeUrl(id, episodeId);
     const watchPage = { url, navigationDomains: ['hentaiz2.com'], frameDomains: ['x.haiten.org'] };
-    if (!this.videos || this.config?.playback === 'web') return watchPage;
-    let embeddedUrl;
+    if (this.config?.useWatchPage) return watchPage;
     try {
-      const { doc } = await this.getPage(url);
-      embeddedUrl = this.embeddedPlayer(doc);
+      const player = await this.embeddedPlayer(url);
+      if (player) return { url: player, navigationDomains: ['x.haiten.org'], frameDomains: [] };
     } catch (error) {
-      if (!['HTTP', 'NETWORK', 'TIMEOUT'].includes(error.code)) throw error;
+      if (!['HTTP', 'NETWORK', 'TIMEOUT', 'PARSE'].includes(error.code)) throw error;
     }
-    if (!embeddedUrl) return watchPage;
-
-    const playerUrl = new URL(embeddedUrl);
-    playerUrl.searchParams.set('autoplay', '1');
-    return {
-      url: playerUrl.href,
-      navigationDomains: ['x.haiten.org'],
-      frameDomains: []
-    };
+    return watchPage;
   }
 });
 
@@ -646,5 +658,5 @@ Park.register({
 // support for reusing prepared HLS on Android both shipped in 0.16.1.
 if (!Park.manifest('hentaiz2').settings.some(setting => setting.key === 'siteUserAgent')) {
   delete Park.__pending.videos;
-  Park.__pending.settings = [];
+  Park.__pending.settings = Park.__pending.settings.filter(setting => setting.key !== 'playback');
 }

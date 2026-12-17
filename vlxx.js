@@ -1,15 +1,15 @@
 /* HentaiPark v2 — direct HTML media and isolated VLStream player. */
 Park.register({
-  key: 'vlxx', name: 'VLXX', version: '0.1.6', minAppVersion: '0.15.0',
-  type: 'video', category: 'adult', color: '#E34B45', language: 'vi',
+  key: 'vlxx', name: 'VLXX', version: '0.1.7', minAppVersion: '0.15.0',
+  type: 'video', category: 'jav', color: '#E34B45', language: 'vi',
   description: 'Danh sách và thông tin video VLXX',
-  homepage: 'https://vlxx.rich',
-  domains: ['vlxx.rich', 'www.vlxx.rich', 'img.vlxx.rich', 'play.vlstream.net'],
-  network: { mode: 'auto', origin: 'https://vlxx.rich', vpnHint: true },
-  media: { mode: 'native', scope: 'session', origin: 'https://vlxx.rich',
-    domains: ['vlxx.rich', 'play.vlstream.net'] },
-  imageHeaders: { Referer: 'https://vlxx.rich/' },
-  linkPatterns: ['vlxx\\.rich/video/([^?#]+/\\d+)/?'],
+  homepage: 'https://vlxx.net',
+  domains: ['vlxx.net', 'vlxx.rich', 'play.vlstream.net'],
+  network: { mode: 'auto', origin: 'https://vlxx.net', vpnHint: true },
+  media: { mode: 'native', scope: 'session', origin: 'https://vlxx.net',
+    domains: ['vlxx.net', 'vlxx.rich', 'play.vlstream.net'] },
+  imageHeaders: { Referer: 'https://vlxx.net/' },
+  linkPatterns: ['vlxx\\.(?:net|rich)/video/([^?#]+/\\d+)/?'],
   defaultFeed: 'latest',
   feeds: [
     { key: 'latest', label: 'Mới nhất' },
@@ -18,7 +18,7 @@ Park.register({
     { key: 'jav', label: 'JAV' }
   ],
   searchHint: 'Tìm tên phim, diễn viên hoặc mã phim',
-  BASE: 'https://vlxx.rich',
+  BASE: 'https://vlxx.net',
   validId(id) {
     const v = String(id || '').replace(/^\/+|\/+$/g, '');
     if (v.length > 500 || !/^[a-z0-9-]+\/\d+$/i.test(v) || v.includes('..'))
@@ -120,7 +120,7 @@ Park.register({
       const label = Park.html.text(a), href = a.getAttribute('href') || '';
       if (!label || !href || seen.has(href)) continue;
       let p; try { p = new URL(href, this.BASE); } catch (_) { continue; }
-      if ((p.hostname === 'vlxx.rich' || p.hostname.endsWith('.vlxx.rich')) && /^\/(jav|vietsub|khong-che|phim-sex-hay)\//.test(p.pathname)) {
+      if (/(^|\.)vlxx\.(net|rich)$/.test(p.hostname) && /^\/(jav|vietsub|khong-che|phim-sex-hay)\//.test(p.pathname)) {
         seen.add(href); tags.push({ name: label, keyword: label });
       }
     }

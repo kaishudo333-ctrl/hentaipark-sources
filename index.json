@@ -5,17 +5,17 @@
     {
       "key": "vlxx",
       "name": "VLXX",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "minAppVersion": "0.15.0",
       "type": "video",
-      "category": "adult",
+      "category": "jav",
       "file": "vlxx.js",
       "description": "VLXX catalog and details"
     },
     {
       "key": "hentaiz2",
       "name": "HentaiZ",
-      "version": "0.1.17",
+      "version": "0.1.18",
       "minAppVersion": "0.15.0",
       "type": "video",
       "category": "anime",
