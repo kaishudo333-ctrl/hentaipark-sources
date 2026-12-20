@@ -1,13 +1,13 @@
 /* CosplayTele Plus — separate work IDs keep photo and video progress independent. */
 Park.register({
-  key: 'cosplayteleplus', name: 'CosplayTele Plus', version: '0.1.0', minAppVersion: '0.15.0',
+  key: 'cosplayteleplus', name: 'CosplayTele Plus', version: '0.1.1', minAppVersion: '0.15.0',
   type: 'video', category: 'gallery', language: 'vi', color: '#CE457E',
   description: 'Video và ảnh cosplay trong cùng bộ',
   homepage: 'https://cosplaytele.com', domains: ['cosplaytele.com'],
   network: {mode: 'auto', origin: 'https://cosplaytele.com', vpnHint: true},
   imageHeaders: {Referer: 'https://cosplaytele.com/'},
-  defaultFeed: 'videos',
-  feeds: [{key: 'videos', label: 'Video'}, {key: 'photos', label: 'Album ảnh'}],
+  defaultFeed: 'photos',
+  feeds: [{key: 'photos', label: 'Mới nhất'}, {key: 'videos', label: 'Video'}],
   settings: [{key: 'blockAI', type: 'switch', label: 'Ẩn ảnh AI', default: true}],
   searchHint: 'Tìm bộ ảnh hoặc video',
   BASE: 'https://cosplaytele.com',
