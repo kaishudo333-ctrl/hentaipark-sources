@@ -21,6 +21,16 @@
       "category": "anime",
       "file": "hentaiz2.js",
       "description": "HentaiZ 2D/3D catalog and details"
+    },
+    {
+      "key": "cosplayteleplus",
+      "name": "CosplayTele Plus",
+      "version": "0.1.0",
+      "minAppVersion": "0.15.0",
+      "type": "video",
+      "category": "gallery",
+      "file": "cosplayteleplus.js",
+      "description": "CosplayTele video and photo sets"
     }
   ]
 }
