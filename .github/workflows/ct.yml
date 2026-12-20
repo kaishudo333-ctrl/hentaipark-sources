@@ -1,0 +1,42 @@
+name: HentaiPark CT test APK
+on:
+  push:
+    branches: [ct-apk]
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: twobirdsfly/Hentai-Park
+          ref: 749344eaa9c5e5093d29899818de495368a336a4
+          path: app
+          persist-credentials: false
+      - run: git -C app apply ../CT.patch
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+      - name: Build Android APK
+        working-directory: app
+        run: |
+          flutter pub get
+          pass=$(openssl rand -hex 24)
+          keytool -genkeypair -keystore "$RUNNER_TEMP/ct.jks" -storepass "$pass" -keypass "$pass" -alias ct -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=HentaiPark CT Test"
+          printf 'storeFile=%s/ct.jks\nstorePassword=%s\nkeyPassword=%s\nkeyAlias=ct\n' "$RUNNER_TEMP" "$pass" "$pass" > android/key.properties
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk ../HentaiPark-CT.apk
+          "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify --print-certs ../HentaiPark-CT.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HentaiPark-CT
+          path: HentaiPark-CT.apk
